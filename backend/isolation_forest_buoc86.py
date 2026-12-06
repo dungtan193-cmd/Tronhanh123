@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
@@ -7,7 +7,7 @@ from sklearn.preprocessing import StandardScaler
 DATA = Path("D:/baicuoiki/data")
 
 df = pd.read_csv(
-    DATA / "rooms_clean_normalized.csv",
+    DATA / "datasets/rooms_clean_normalized.csv",
     encoding="utf-8-sig"
 )
 
@@ -36,7 +36,7 @@ df["anomaly_score"] = model.decision_function(X_scaled)
 
 df["is_anomaly"] = df["isolation_prediction"] == -1
 
-output = DATA / "isolation_forest_buoc86.csv"
+output = DATA / "legacy_ml/isolation_forest_buoc86.csv"
 
 df.to_csv(
     output,

@@ -1,10 +1,10 @@
-﻿from pathlib import Path
+from pathlib import Path
 import numpy as np
 import pandas as pd
 
 DATA = Path("D:/baicuoiki/data")
 df = pd.read_csv(
-    DATA / "rooms_clean_normalized.csv",
+    DATA / "datasets/rooms_clean_normalized.csv",
     encoding="utf-8-sig"
 )
 
@@ -75,7 +75,7 @@ ss_tot = float(np.sum((y_true - np.mean(y_true)) ** 2))
 
 r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float("nan")
 
-output = DATA / "danh_gia_knn_buoc86.csv"
+output = DATA / "legacy_ml/danh_gia_knn_buoc86.csv"
 result.to_csv(output, index=False, encoding="utf-8-sig")
 
 print("HOAN THANH BUOC 86.12")

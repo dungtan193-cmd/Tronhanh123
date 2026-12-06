@@ -153,7 +153,7 @@ def danh_sach_phong():
             SELECT id, user_id, title, address, district,
                    price, area, description, image, status, created_at, latitude, longitude
             FROM rooms
-            WHERE status = 'da_duyet'
+            WHERE status = 'da_duyet' AND is_active = TRUE
             ORDER BY created_at DESC
         """)
 
@@ -241,7 +241,7 @@ def danh_sach_phong_phan_trang(
     try:
         cursor = conn.cursor()
 
-        dieu_kien = ["status = 'da_duyet'"]
+        dieu_kien = ["status = 'da_duyet' AND is_active = TRUE"]
         tham_so = []
 
         # Lọc theo từ khóa
@@ -412,13 +412,13 @@ def thong_ke_phong_tro():
         cursor.execute("""
             SELECT COUNT(*), COALESCE(AVG(price), 0), COALESCE(AVG(area), 0),
                    COALESCE(MIN(price), 0), COALESCE(MAX(price), 0)
-            FROM rooms WHERE status = 'da_duyet'
+            FROM rooms WHERE status = 'da_duyet' AND is_active = TRUE
         """)
         total, avg_price, avg_area, min_price, max_price = cursor.fetchone()
         cursor.execute("""
             SELECT COALESCE(NULLIF(BTRIM(district), ''), 'Chưa xác định') AS khu_vuc,
                    COUNT(*) AS so_phong, ROUND(AVG(price)::numeric, 0) AS gia_trung_binh
-            FROM rooms WHERE status = 'da_duyet'
+            FROM rooms WHERE status = 'da_duyet' AND is_active = TRUE
             GROUP BY 1 ORDER BY so_phong DESC, khu_vuc ASC
             LIMIT 12
         """)
@@ -430,7 +430,7 @@ def thong_ke_phong_tro():
             SELECT COUNT(*) FILTER (WHERE price < 3000000),
                    COUNT(*) FILTER (WHERE price >= 3000000 AND price <= 5000000),
                    COUNT(*) FILTER (WHERE price > 5000000)
-            FROM rooms WHERE status = 'da_duyet'
+            FROM rooms WHERE status = 'da_duyet' AND is_active = TRUE
         """)
         a, b, c = cursor.fetchone()
         return {
@@ -453,146 +453,6 @@ def thong_ke_phong_tro():
         if cursor is not None:
             cursor.close()
         conn.close()
-
-
-
-# Bước 76: KNN có kiểm tra dữ liệu, cảnh báo mẫu nhỏ và đánh giá holdout.
-# Không yêu cầu scikit-learn; giữ nguyên cấu trúc phản hồi của Bước 75.
-def _lay_mau_du_doan():
-    conn = ket_noi_db()
-    if conn is None:
-        raise HTTPException(status_code=503, detail="Không kết nối được cơ sở dữ liệu!")
-    cursor = None
-    try:
-        cursor = conn.cursor()
-        cursor.execute("""
-            SELECT id, area, price, COALESCE(district, '')
-            FROM rooms
-            WHERE status = 'da_duyet'
-              AND area BETWEEN 5 AND 300
-              AND price BETWEEN 100000 AND 100000000
-            ORDER BY id DESC
-            LIMIT 10000
-        """)
-        return [
-            (int(rid), float(a), float(p), str(d).strip())
-            for rid, a, p, d in cursor.fetchall()
-            if a is not None and p is not None
-            and isfinite(float(a)) and isfinite(float(p))
-        ]
-    finally:
-        if cursor is not None:
-            cursor.close()
-        conn.close()
-
-
-def _knn_gia(mau, area, district):
-    """Trả về ước lượng và thông tin hàng xóm; không dùng dữ liệu test trong train."""
-    ten_khu_vuc = district.casefold()
-    cung_khu_vuc = [r for r in mau if ten_khu_vuc and r[3].casefold() == ten_khu_vuc]
-    candidates = cung_khu_vuc if len(cung_khu_vuc) >= 3 else mau
-    scope = "cung_khu_vuc" if len(cung_khu_vuc) >= 3 else "toan_he_thong"
-    scored = []
-    for _, sample_area, price, sample_district in candidates:
-        area_distance = abs(sample_area - area) / max(area, 10.0)
-        district_penalty = (
-            0.35 if ten_khu_vuc and sample_district.casefold() != ten_khu_vuc else 0.0
-        )
-        scored.append((area_distance + district_penalty, price))
-    scored.sort(key=lambda r: r[0])
-    nearest = scored[:min(7, len(scored))]
-    weights = [1.0 / (0.15 + distance) for distance, _ in nearest]
-    estimated = sum(w * p for w, (_, p) in zip(weights, nearest)) / sum(weights)
-    prices = sorted(p for _, p in nearest)
-    k = len(prices)
-    lower = min(prices[int((k - 1) * 0.2)], estimated * 0.9)
-    upper = max(prices[int((k - 1) * 0.8)], estimated * 1.1)
-    return estimated, lower, upper, len(candidates), k, scope
-
-
-def _lam_tron_gia(value):
-    return int(round(value / 10000) * 10000)
-
-
-@router.get("/predict-price")
-def du_doan_gia_thue(area: float, district: str = ""):
-    """Ước lượng tham khảo bằng weighted KNN trên tin đã duyệt."""
-    if not isfinite(area) or not (5 <= area <= 300):
-        raise HTTPException(status_code=422, detail="Diện tích phải từ 5 đến 300 m²!")
-    district = district.strip()
-    if len(district) > 100:
-        raise HTTPException(status_code=422, detail="Tên khu vực quá dài!")
-
-    samples = _lay_mau_du_doan()
-    if len(samples) < 3:
-        raise HTTPException(
-            status_code=422,
-            detail="Chưa đủ dữ liệu (cần ít nhất 3 tin đã duyệt) để ước lượng giá."
-        )
-
-    estimated, lower, upper, count, k, scope = _knn_gia(samples, area, district)
-    warnings = []
-    if len(samples) < 10:
-        warnings.append("Hệ thống có ít hơn 10 tin hợp lệ; kết quả có thể thiếu ổn định.")
-    if district and scope == "toan_he_thong":
-        warnings.append("Khu vực này có dưới 3 tin hợp lệ; đã dùng dữ liệu toàn hệ thống.")
-    if min(abs(s[1] - area) for s in samples) > max(10, area * 0.5):
-        warnings.append("Ít phòng có diện tích gần với diện tích yêu cầu.")
-
-    return {
-        "status": "success",
-        "data": {
-            "area": area,
-            "district": district,
-            "predicted_price": _lam_tron_gia(estimated),
-            "suggested_min_price": _lam_tron_gia(lower),
-            "suggested_max_price": _lam_tron_gia(upper),
-            "sample_count": count,
-            "neighbors_used": k,
-            "scope": scope,
-            "method": "weighted_knn",
-            "total_valid_samples": len(samples),
-            "warnings": warnings,
-            "note": "Ước lượng từ tin đã duyệt trên Tronhanh123, không phải giá thị trường được bảo đảm. Khoảng giá không phải khoảng tin cậy thống kê."
-        }
-    }
-
-
-@router.get("/predict-price/evaluate")
-def danh_gia_du_doan_gia():
-    """Đánh giá holdout 20% theo ID, không trộn mẫu test vào train."""
-    samples = _lay_mau_du_doan()
-    if len(samples) < 15:
-        raise HTTPException(
-            status_code=422,
-            detail="Cần ít nhất 15 tin hợp lệ để đánh giá mô hình dự đoán."
-        )
-
-    # Chia xác định theo ID để có thể chạy lại và so sánh.
-    # Dữ liệu sắp xếp id giảm dần; lấy mỗi mẫu thứ 5 làm tập kiểm thử.
-    test = [r for i, r in enumerate(samples) if i % 5 == 0]
-    train = [r for i, r in enumerate(samples) if i % 5 != 0]
-    errors = []
-    percentage_errors = []
-    for _, area, actual, district in test:
-        predicted, _, _, _, _, _ = _knn_gia(train, area, district)
-        errors.append(abs(predicted - actual))
-        percentage_errors.append(abs(predicted - actual) / actual * 100)
-
-    return {
-        "status": "success",
-        "data": {
-            "method": "weighted_knn",
-            "evaluation": "deterministic_holdout_80_20",
-            "train_count": len(train),
-            "test_count": len(test),
-            "mae_vnd": round(sum(errors) / len(errors)),
-            "mape_percent": round(sum(percentage_errors) / len(percentage_errors), 2),
-            "median_absolute_error_vnd": round(median(errors)),
-            "note": "Đánh giá nội bộ trên tin đã duyệt; không chứng minh độ chính xác cho toàn thị trường."
-        }
-    }
-
 
 
 
@@ -715,7 +575,7 @@ def phong_noi_bat(limit: int = 6):
                    COALESCE(v.view_count, 0)
             FROM rooms r
             LEFT JOIN room_view_counts v ON v.room_id = r.id
-            WHERE r.status = 'da_duyet'
+            WHERE r.status = 'da_duyet' AND r.is_active = TRUE
             ORDER BY COALESCE(v.view_count, 0) DESC,
                      r.created_at DESC NULLS LAST, r.id DESC
             LIMIT %s
@@ -749,7 +609,7 @@ def phong_lien_quan(room_id: int, limit: int = 6):
         cursor = conn.cursor()
         cursor.execute("""
             SELECT district, price, area FROM rooms
-            WHERE id = %s AND status = 'da_duyet'
+            WHERE id = %s AND status = 'da_duyet' AND is_active = TRUE
         """, (room_id,))
         source = cursor.fetchone()
         if source is None:
@@ -759,7 +619,7 @@ def phong_lien_quan(room_id: int, limit: int = 6):
             SELECT id, user_id, title, address, district, price, area,
                    description, image, status, created_at, latitude, longitude
             FROM rooms
-            WHERE status = 'da_duyet' AND id <> %s
+            WHERE status = 'da_duyet' AND is_active = TRUE AND id <> %s
             ORDER BY
                 CASE WHEN LOWER(BTRIM(COALESCE(district, ''))) =
                           LOWER(BTRIM(COALESCE(%s, ''))) THEN 0 ELSE 1 END,
@@ -789,7 +649,7 @@ def chi_tiet_phong(room_id: int):
         cursor.execute("""
             SELECT id, user_id, title, address, district, price, area,
                    description, image, status, created_at, latitude, longitude
-            FROM rooms WHERE id = %s AND status = 'da_duyet'
+            FROM rooms WHERE id = %s AND status = 'da_duyet' AND is_active = TRUE
         """, (room_id,))
         row = cursor.fetchone()
         if row is None:

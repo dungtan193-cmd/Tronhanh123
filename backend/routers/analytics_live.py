@@ -1,10 +1,38 @@
-﻿from fastapi import APIRouter, HTTPException
+import unicodedata
+import re
+from fastapi import APIRouter, HTTPException
 from database.connection import ket_noi_db
 
 router = APIRouter(
     prefix="/api/analytics/live",
     tags=["Live Analytics"]
 )
+
+
+
+def chuan_hoa_quan(value):
+    text = unicodedata.normalize(
+        "NFC", str(value or "")
+    ).strip().casefold()
+
+    text = re.sub(r"\s+", " ", text)
+
+    text = re.sub(
+        r"\s*,\s*hà nội$",
+        "",
+        text
+    ).strip()
+
+    text = re.sub(
+        r"^(quận|huyện|thị xã)\s+",
+        "",
+        text
+    ).strip()
+
+    if not text:
+        return "Chưa xác định"
+
+    return text.title()
 
 
 @router.get("/dashboard")
@@ -35,7 +63,7 @@ def dashboard_truc_tiep():
                 longitude,
                 created_at
             FROM rooms
-            WHERE status = 'da_duyet'
+            WHERE status = 'da_duyet' AND is_active = TRUE
               AND price > 0
               AND area > 0
             ORDER BY id
@@ -53,7 +81,7 @@ def dashboard_truc_tiep():
                 "id": row[0],
                 "title": row[1],
                 "address": row[2],
-                "district": row[3],
+                "district": chuan_hoa_quan(row[3]),
                 "price": price,
                 "area": area,
                 "price_per_m2": round(price / area, 2),

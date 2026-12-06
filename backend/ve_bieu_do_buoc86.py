@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 import pandas as pd
 import numpy as np
 import matplotlib
@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
-df = pd.read_csv(DATA / "rooms_clean.csv", encoding="utf-8-sig")
+df = pd.read_csv(DATA / "datasets/rooms_clean.csv", encoding="utf-8-sig")
 
 df["price"] = pd.to_numeric(df["price"], errors="coerce")
 df["area"] = pd.to_numeric(df["area"], errors="coerce")
@@ -23,7 +23,7 @@ plt.boxplot(df["price"] / 1_000_000)
 plt.title("Boxplot - Gia thue phong tro")
 plt.ylabel("Gia thue (trieu VND)")
 plt.tight_layout()
-plt.savefig(DATA / "boxplot_gia_thue.png", dpi=150)
+plt.savefig(DATA / "statistics/boxplot_gia_thue.png", dpi=150)
 plt.close()
 
 # 2. VIOLIN PLOT
@@ -32,7 +32,7 @@ plt.violinplot(df["price"] / 1_000_000, showmeans=True, showmedians=True)
 plt.title("Violin Plot - Gia thue phong tro")
 plt.ylabel("Gia thue (trieu VND)")
 plt.tight_layout()
-plt.savefig(DATA / "violin_gia_thue.png", dpi=150)
+plt.savefig(DATA / "statistics/violin_gia_thue.png", dpi=150)
 plt.close()
 
 # 3. HEATMAP TUONG QUAN
@@ -56,7 +56,7 @@ for i in range(len(columns)):
 fig.colorbar(im, ax=ax)
 ax.set_title("Heatmap - Tuong quan du lieu")
 plt.tight_layout()
-plt.savefig(DATA / "heatmap_tuong_quan.png", dpi=150)
+plt.savefig(DATA / "statistics/heatmap_tuong_quan.png", dpi=150)
 plt.close()
 
 print("HOAN THANH BUOC 86.6")

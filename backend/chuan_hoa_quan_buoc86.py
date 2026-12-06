@@ -1,10 +1,10 @@
-﻿from pathlib import Path
+from pathlib import Path
 import pandas as pd
 import unicodedata
 
 DATA = Path("D:/baicuoiki/data")
-INPUT = DATA / "rooms_clean.csv"
-OUTPUT = DATA / "rooms_clean_normalized.csv"
+INPUT = DATA / "datasets/rooms_clean.csv"
+OUTPUT = DATA / "datasets/rooms_clean_normalized.csv"
 
 df = pd.read_csv(INPUT, encoding="utf-8-sig")
 

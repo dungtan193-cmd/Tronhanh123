@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
-input_file = DATA_DIR / "rooms_raw.csv"
-output_file = DATA_DIR / "rooms_clean.csv"
+input_file = DATA_DIR / "datasets/rooms_raw.csv"
+output_file = DATA_DIR / "datasets/rooms_clean.csv"
 
 if not input_file.exists():
     raise FileNotFoundError(f"Khong tim thay: {input_file}")
@@ -44,9 +44,9 @@ plt.title("Phan bo gia thue phong tro")
 plt.xlabel("Gia thue (trieu VND)")
 plt.ylabel("So phong")
 plt.tight_layout()
-plt.savefig(DATA_DIR / "bieu_do_gia_thue.png", dpi=150)
+plt.savefig(DATA_DIR / "statistics/bieu_do_gia_thue.png", dpi=150)
 plt.close()
 
 print("DA HOAN THANH!")
 print("File du lieu:", output_file)
-print("Bieu do:", DATA_DIR / "bieu_do_gia_thue.png")
+print("Bieu do:", DATA_DIR / "statistics/bieu_do_gia_thue.png")

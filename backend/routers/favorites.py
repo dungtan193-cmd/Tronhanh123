@@ -108,7 +108,7 @@ def danh_sach_yeu_thich(request: Request):
             FROM favorite_rooms AS f
             JOIN rooms AS r ON r.id = f.room_id
             WHERE f.user_id = %s
-              AND r.status = 'da_duyet'
+              AND r.status = 'da_duyet' AND r.is_active = TRUE
             ORDER BY f.created_at DESC, f.id DESC
             """,
             (user_id,)
@@ -210,7 +210,7 @@ def luu_phong_yeu_thich(
             SELECT id
             FROM rooms
             WHERE id = %s
-              AND status = 'da_duyet'
+              AND status = 'da_duyet' AND is_active = TRUE
             """,
             (room_id,)
         )

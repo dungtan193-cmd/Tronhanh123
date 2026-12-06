@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
@@ -8,16 +8,16 @@ router = APIRouter(prefix="/api/analytics", tags=["Analytics Charts"])
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 
 CHARTS = {
-    "gia-thue": "bieu_do_gia_thue.png",
-    "boxplot": "boxplot_gia_thue.png",
-    "gia-theo-quan": "gia_trung_binh_theo_quan.png",
-    "heatmap": "heatmap_tuong_quan.png",
+    "gia-thue": "statistics/bieu_do_gia_thue.png",
+    "boxplot": "statistics/boxplot_gia_thue.png",
+    "gia-theo-quan": "statistics/gia_trung_binh_theo_quan.png",
+    "heatmap": "statistics/heatmap_tuong_quan.png",
     "shap-beeswarm": "shap_beeswarm_buoc86.png",
     "shap-summary": "shap_summary_bar_buoc86.png",
     "so-sanh-mo-hinh": "so_sanh_3_mo_hinh_buoc86.png",
     "so-sanh-bat-thuong": "so_sanh_bat_thuong_buoc86.png",
-    "treemap": "treemap_phong_theo_quan.png",
-    "violin": "violin_gia_thue.png",
+    "treemap": "statistics/treemap_phong_theo_quan.png",
+    "violin": "statistics/violin_gia_thue.png",
 }
 
 

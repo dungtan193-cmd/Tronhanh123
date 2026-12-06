@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 import pandas as pd
 import matplotlib
 matplotlib.use("Agg")
@@ -7,7 +7,7 @@ import matplotlib.pyplot as plt
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 
-df = pd.read_csv(DATA / "rooms_clean_normalized.csv", encoding="utf-8-sig")
+df = pd.read_csv(DATA / "datasets/rooms_clean_normalized.csv", encoding="utf-8-sig")
 df["price"] = pd.to_numeric(df["price"], errors="coerce")
 df["district"] = df["district"].fillna("Khong xac dinh").astype(str).str.strip()
 df.loc[df["district"] == "", "district"] = "Khong xac dinh"
@@ -28,7 +28,7 @@ summary = (
 )
 
 summary.to_csv(
-    DATA / "thong_ke_theo_quan.csv",
+    DATA / "statistics/thong_ke_theo_quan.csv",
     index=False,
     encoding="utf-8-sig"
 )
@@ -46,7 +46,7 @@ plt.xlabel("Gia thue trung binh (trieu VND)")
 plt.ylabel("Quan / huyen")
 plt.title("Gia thue trung binh theo khu vuc")
 plt.tight_layout()
-plt.savefig(DATA / "gia_trung_binh_theo_quan.png", dpi=150)
+plt.savefig(DATA / "statistics/gia_trung_binh_theo_quan.png", dpi=150)
 plt.close()
 
 # Treemap: dien tich moi o ty le voi so phong
@@ -73,7 +73,7 @@ squarify.plot(
 plt.axis("off")
 plt.title("Treemap - So luong phong theo quan/huyen")
 plt.tight_layout()
-plt.savefig(DATA / "treemap_phong_theo_quan.png", dpi=150)
+plt.savefig(DATA / "statistics/treemap_phong_theo_quan.png", dpi=150)
 plt.close()
 
 print("\nHOAN THANH BUOC 86.7")

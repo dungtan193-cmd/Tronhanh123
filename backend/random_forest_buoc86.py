@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
@@ -7,7 +7,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 DATA = Path("D:/baicuoiki/data")
 
 df = pd.read_csv(
-    DATA / "rooms_clean_normalized.csv",
+    DATA / "datasets/rooms_clean_normalized.csv",
     encoding="utf-8-sig"
 )
 
@@ -76,7 +76,7 @@ rmse = np.sqrt(mean_squared_error(y_true, y_pred))
 r2 = r2_score(y_true, y_pred)
 
 result.to_csv(
-    DATA / "danh_gia_random_forest_buoc86.csv",
+    DATA / "legacy_ml/danh_gia_random_forest_buoc86.csv",
     index=False,
     encoding="utf-8-sig"
 )
@@ -89,7 +89,7 @@ summary = pd.DataFrame([{
 }])
 
 summary.to_csv(
-    DATA / "chi_so_random_forest_buoc86.csv",
+    DATA / "legacy_ml/chi_so_random_forest_buoc86.csv",
     index=False,
     encoding="utf-8-sig"
 )

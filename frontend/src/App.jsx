@@ -1,3 +1,6 @@
+import CanhBaoGiaAI from "./CanhBaoGiaAI";
+import ChiDuongGIS from "./components/ChiDuongGIS";
+import IsochroneLayer from "./components/IsochroneLayer";
 import BanDoChonViTri from "./components/BanDoChonViTri";
 import GISAnalysis from './pages/GISAnalysis'
 
@@ -7,7 +10,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import './App.css'
 import DashboardAI from './DashboardAI'
-import RentPricePredictor from './RentPricePredictor'
+
 
 const API = 'http://localhost:8000'
 
@@ -133,10 +136,14 @@ const styles = {
 const NHAN_POI_GIS = {
   university: '🎓 Đại học', hospital: '🏥 Bệnh viện',
   bus_stop: '🚌 Trạm xe buýt', park: '🌳 Công viên', school: '🏫 Trường học',
+  metro_station: '🚇 Ga metro',
+  flood_point: '🌊 Điểm nguy cơ ngập lụt',
 }
 const MAU_POI_GIS = {
   university: '#2563eb', hospital: '#dc2626', bus_stop: '#ea580c',
   park: '#16a34a', school: '#7c3aed',
+  metro_station: '#0891b2',
+  flood_point: '#be123c',
 }
 const dinhDangKhoangCachGIS = (met) => {
   const n = Number(met)
@@ -166,10 +173,396 @@ function TienIchGIS({ phong }) {
   const [diemGan, setDiemGan] = useState([])
   const [dangTai, setDangTai] = useState(true)
   const [loi, setLoi] = useState('')
+  
+  // BUOC_100_ISOCHRONE
+  const [isoMinutes, setIsoMinutes] = useState(0)
+  const [isoData, setIsoData] = useState(null)
+  const [isoLoading, setIsoLoading] = useState(false)
+  const [isoError, setIsoError] = useState('')
+
+  useEffect(() => {
+    setIsoMinutes(0)
+    setIsoData(null)
+    setIsoError('')
+    setIsoLoading(false)
+  }, [phong.id, phong.latitude, phong.longitude])
+
+  useEffect(() => {
+    if (!isoMinutes || isoData) return
+
+    const controller = new AbortController()
+
+    setIsoLoading(true)
+    setIsoError('')
+
+    fetch(
+      `${API}/api/isochrone/rooms/${phong.id}`,
+      { signal: controller.signal }
+    )
+      .then(response => {
+        if (!response.ok) {
+          throw new Error('Isochrone API error')
+        }
+        return response.json()
+      })
+      .then(result => {
+        if (!controller.signal.aborted) {
+          setIsoData(result.data)
+        }
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) {
+          setIsoError(
+            'Kh\u00f4ng t\u1ea3i \u0111\u01b0\u1ee3c v\u00f9ng ti\u1ebfp c\u1eadn.'
+          )
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsoLoading(false)
+        }
+      })
+
+    return () => controller.abort()
+  }, [
+    isoMinutes,
+    isoData,
+    phong.id,
+    phong.latitude,
+    phong.longitude
+  ])
+
+  const isoFeature = isoData?.features?.find(
+    item => item.properties.minutes === isoMinutes
+  )
+
+  const isoControls = (
+    <div style={{
+      margin: '12px 0',
+      padding: 12,
+      border: '1px solid #d1d5db',
+      borderRadius: 10
+    }}>
+      <strong>
+        {'V\u00f9ng ti\u1ebfp c\u1eadn khi \u0111i b\u1ed9'}
+      </strong>
+
+      <div style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: 8,
+        marginTop: 10
+      }}>
+        {[0, 5, 10, 15].map(minutes => (
+          <button
+            key={minutes}
+            type="button"
+            onClick={() => {
+              setIsoMinutes(minutes)
+              if (!minutes) setIsoLoading(false)
+            }}
+            style={{
+              padding: '8px 14px',
+              borderRadius: 8,
+              cursor: 'pointer',
+              border: '1px solid #d1d5db',
+              background: isoMinutes === minutes
+                ? '#1e40af'
+                : '#ffffff',
+              color: isoMinutes === minutes
+                ? '#ffffff'
+                : '#111827'
+            }}
+          >
+            {minutes
+              ? `${minutes} ph\u00fat`
+              : 'T\u1eaft'}
+          </button>
+        ))}
+      </div>
+
+      {isoMinutes > 0 && isoLoading && (
+        <p>
+          {'\u0110ang t\u00ednh v\u00f9ng ti\u1ebfp c\u1eadn...'}
+        </p>
+      )}
+
+      {isoMinutes > 0 && isoError && (
+        <p style={{color: '#dc2626'}}>
+          {isoError}
+        </p>
+      )}
+
+      {isoMinutes > 0 && isoFeature && (
+        <div style={{marginTop: 10}}>
+          <div>
+            {'Di\u1ec7n t\u00edch: '}
+            {isoFeature.properties.area_km2} km²
+          </div>
+          <div>
+            {'S\u1ed1 n\u00fat giao th\u00f4ng: '}
+            {isoFeature.properties.reachable_nodes}
+          </div>
+          <div style={{
+            fontSize: 12,
+            color: '#6b7280'
+          }}>
+            {'T\u1ed1c \u0111\u1ed9 \u0111i b\u1ed9: 4,5 km/h'}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+
   const [loaiLoc, setLoaiLoc] = useState('all')
   const [diemDuocChon, setDiemDuocChon] = useState(null)
 
-  // B??C 93.58: T? c?p nh?t ti?n ?ch sau khi OSM ??ng b?.
+  
+
+    // BUOC_100_ROUTING_UI
+    const [routeMode, setRouteMode] = useState("walk");
+    const [routeEnabled, setRouteEnabled] = useState(true);
+    const [routeResult, setRouteResult] = useState(null);
+
+    useEffect(() => {
+        setRouteResult(null);
+    }, [phong.id]);
+
+    const routePoi = diemGan.find(
+        p => String(p.id) === String(diemDuocChon?.id)
+    ) || diemGan.find(
+        p => String(p.id) === String(diemDuocChon)
+    ) || null;
+
+    const routingControls = (
+        <div style={{
+            margin: "14px 0",
+            padding: "15px",
+            border: "1px solid #dbeafe",
+            borderRadius: "12px",
+            background: "#f8fafc"
+        }}>
+
+            <div style={{
+                fontWeight: 700,
+                fontSize: "16px",
+                marginBottom: "12px"
+            }}>
+                {"\uD83D\uDDFA\uFE0F Ch\u1EC9 \u0111\u01B0\u1EDDng \u0111\u1EBFn ti\u1EC7n \u00EDch"}
+            </div>
+
+            <div style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "8px"
+            }}>
+
+                {[
+                    ["walk", "\uD83D\uDEB6 \u0110i b\u1ED9"],
+                    ["motorcycle", "\uD83D\uDEF5 Xe m\u00E1y"],
+                    ["car", "\uD83D\uDE97 \u00D4 t\u00F4"]
+                ].map(([value, label]) => (
+                    <button
+                        type="button"
+                        key={value}
+                        onClick={() => {
+                            setRouteMode(value);
+                            setRouteEnabled(true);
+                        }}
+                        style={{
+                            padding: "9px 15px",
+                            borderRadius: "8px",
+                            cursor: "pointer",
+                            border: "1px solid #cbd5e1",
+                            background:
+                                routeEnabled && routeMode === value
+                                    ? "#2563eb"
+                                    : "#ffffff",
+                            color:
+                                routeEnabled && routeMode === value
+                                    ? "#ffffff"
+                                    : "#334155",
+                            fontWeight: 600
+                        }}
+                    >
+                        {label}
+                    </button>
+                ))}
+
+                <button
+                    type="button"
+                    onClick={() => {
+                        setRouteEnabled(false);
+                        setRouteResult(null);
+                        setDiemDuocChon(null);
+                    }}
+                    style={{
+                        padding: "9px 15px",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: "8px",
+                        background: "#ffffff",
+                        color: "#dc2626",
+                        cursor: "pointer"
+                    }}
+                >
+                    {"X\u00F3a tuy\u1EBFn \u0111\u01B0\u1EDDng"}
+                </button>
+
+            </div>
+
+            <p style={{
+                fontSize: "13px",
+                color: "#64748b",
+                marginTop: "12px"
+            }}>
+                {"B\u1EA5m v\u00E0o m\u1ED9t ti\u1EC7n \u00EDch tr\u00EAn b\u1EA3n \u0111\u1ED3 \u0111\u1EC3 xem tuy\u1EBFn \u0111\u01B0\u1EDDng."}
+            </p>
+
+            <select
+                value={routePoi?.id || ""}
+                onChange={e => {
+                    const selected = diemGan.find(
+                        p => String(p.id) === e.target.value
+                    );
+
+                    setRouteEnabled(true);
+                    setDiemDuocChon(selected || null);
+                }}
+                style={{
+                    width: "100%",
+                    padding: "10px",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: "8px",
+                    marginBottom: "10px"
+                }}
+            >
+                <option value="">
+                    {"Ch\u1ECDn \u0111\u1ECBa \u0111i\u1EC3m c\u1EA7n \u0111\u1EBFn"}
+                </option>
+
+                {diemGan.map(poi => (
+                    <option key={poi.id} value={poi.id}>
+                        {tenPOIGIS(poi)}
+                    </option>
+                ))}
+            </select>
+
+            {routeEnabled && routeResult?.loading && (
+                <p style={{color: "#2563eb"}}>
+                    {"\u0110ang t\u00EDnh tuy\u1EBFn \u0111\u01B0\u1EDDng..."}
+                </p>
+            )}
+
+            {routeEnabled && routeResult?.error && (
+                <p style={{color: "#dc2626"}}>
+                    {"Kh\u00F4ng t\u00ECm \u0111\u01B0\u1EE3c tuy\u1EBFn \u0111\u01B0\u1EDDng ph\u00F9 h\u1EE3p."}
+                </p>
+            )}
+
+            {routeEnabled && routeResult?.data && (
+                <div style={{
+                    background: "#ffffff",
+                    padding: "15px",
+                    borderRadius: "10px",
+                    border: "1px solid #bfdbfe"
+                }}>
+
+                    <div style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "8px",
+                        marginBottom: "15px"
+                    }}>
+
+                        <div style={{
+                            color: "#dc2626",
+                            fontWeight: 600
+                        }}>
+                            {"\uD83D\uDCCD Xu\u1EA5t ph\u00E1t: "}
+                            {routeResult.data.room_title}
+                        </div>
+
+                        <div style={{
+                            paddingLeft: "10px",
+                            color: "#64748b"
+                        }}>
+                            {"\u2193"}
+                        </div>
+
+                        <div style={{
+                            color: "#16a34a",
+                            fontWeight: 600
+                        }}>
+                            {"\uD83C\uDFC1 \u0110i\u1EC3m \u0111\u1EBFn: "}
+                            {routeResult.data.poi_name ||
+                                tenPOIGIS(routePoi || {})}
+                        </div>
+
+                    </div>
+
+                    <div style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr",
+                        gap: "12px",
+                        marginTop: "15px"
+                    }}>
+
+                        <div>
+                            <div style={{color: "#64748b"}}>
+                                {"Qu\u00E3ng \u0111\u01B0\u1EDDng"}
+                            </div>
+
+                            <strong style={{
+                                fontSize: "23px",
+                                color: "#2563eb"
+                            }}>
+                                {routeResult.data.route.distance_m >= 1000
+                                    ? (
+                                        routeResult.data.route.distance_m / 1000
+                                    ).toFixed(2) + " km"
+                                    : Math.round(
+                                        routeResult.data.route.distance_m
+                                    ) + " m"}
+                            </strong>
+                        </div>
+
+                        <div>
+                            <div style={{color: "#64748b"}}>
+                                {"Th\u1EDDi gian d\u1EF1 ki\u1EBFn"}
+                            </div>
+
+                            <strong style={{
+                                fontSize: "23px",
+                                color: "#16a34a"
+                            }}>
+                                {routeResult.data.route.duration_minutes}
+                                {" ph\u00FAt"}
+                            </strong>
+                        </div>
+
+                    </div>
+
+                    <p style={{
+                        color: "#64748b",
+                        fontSize: "12px",
+                        marginTop: "12px"
+                    }}>
+                        {"Th\u1EDDi gian \u01B0\u1EDBc t\u00EDnh, ch\u01B0a t\u00EDnh t\u1EAFc \u0111\u01B0\u1EDDng."}
+                    </p>
+
+                    {routeResult.data.poi_category === "flood_point" && (
+                        <p style={{color: "#b45309"}}>
+                            {"C\u1EA3nh b\u00E1o: \u0110\u00E2y l\u00E0 \u0111i\u1EC3m nguy c\u01A1 ng\u1EADp, kh\u00F4ng ph\u1EA3i \u0111i\u1EC3m \u0111\u1EBFn khuy\u1EBFn ngh\u1ECB."}
+                        </p>
+                    )}
+
+                </div>
+            )}
+
+        </div>
+    );
+
+// B??C 93.58: T? c?p nh?t ti?n ?ch sau khi OSM ??ng b?.
   useEffect(() => {
     const controller = new AbortController()
     let dangChay = false
@@ -187,11 +580,11 @@ function TienIchGIS({ phong }) {
 
       try {
         const [resTomTat, resDiemGan] = await Promise.all([
-          fetch(`${API}/api/gis/rooms/${phong.id}/summary`, {
+          fetch(`${API}/api/gis-v2/rooms/${phong.id}/summary`, {
             signal: controller.signal,
             cache: 'no-store',
           }),
-          fetch(`${API}/api/gis/rooms/${phong.id}/nearby?radius_m=1000&limit=200`, {
+          fetch(`${API}/api/gis-v2/rooms/${phong.id}/nearby?radius_m=1000&limit=3000`, {
             signal: controller.signal,
             cache: 'no-store',
           }),
@@ -204,7 +597,7 @@ function TienIchGIS({ phong }) {
 
         if (!resTomTat.ok || jsonTomTat.status !== 'success') {
           throw new Error(
-            jsonTomTat.detail || 'Kh?ng t?i ???c th?ng k? GIS.'
+            jsonTomTat.detail || 'Không tải được thông kê GIS.'
           )
         }
 
@@ -223,7 +616,7 @@ function TienIchGIS({ phong }) {
         setLoi('')
       } catch (err) {
         if (!controller.signal.aborted) {
-          setLoi(String(err.message || 'Kh?ng k?t n?i ???c API GIS.'))
+          setLoi(String(err.message || 'Không tải được thông kê GIS.'))
         }
       } finally {
         dangChay = false
@@ -290,17 +683,39 @@ function TienIchGIS({ phong }) {
             <div><strong>{tomTat.bus_stops_1km ?? 0}</strong><span>Trạm xe buýt</span></div>
             <div><strong>{tomTat.parks_1km ?? 0}</strong><span>Công viên</span></div>
             <div><strong>{tomTat.schools_1km ?? 0}</strong><span>Trường học</span></div>
+            <div><strong>{tomTat.metro_stations_1km ?? 0}</strong><span>Metro</span></div>
+            <div><strong>{tomTat.flood_points_1km ?? 0}</strong><span>Nguy cơ ngập</span></div>
+
           </div>
           <p className="gis-room-nearest"><strong>🎓 Đại học gần nhất:</strong>{' '}
             {tomTat.university_name
               ? `${tomTat.university_name} (${dinhDangKhoangCachGIS(tomTat.nearest_university_distance_m)})`
               : 'Chưa có dữ liệu'}</p>
+          
+          <p className="gis-room-nearest">
+            <strong>🚇 Metro gần nhất:</strong>{' '}
+            {tomTat.nearest_metro_m == null
+              ? 'Chưa có dữ liệu'
+              : `${tomTat.nearest_metro || 'Metro'} (${dinhDangKhoangCachGIS(tomTat.nearest_metro_m)})`}
+          </p>
+
+          <p className="gis-room-nearest">
+            <strong>🌊 Vị trí nguy cơ ngập gần nhất:</strong>{' '}
+            {tomTat.nearest_flood_m == null
+              ? 'Chưa có dữ liệu'
+              : dinhDangKhoangCachGIS(tomTat.nearest_flood_m)}
+          </p>
+
           <label className="gis-room-filter">Lọc điểm tiện ích:{' '}
             <select value={loaiLoc} onChange={(e) => chonLoaiGIS(e.target.value)}>
               <option value="all">Tất cả ({diemGan.length} điểm hiển thị)</option>
               {Object.entries(NHAN_POI_GIS).map(([key, label]) =>
                 <option key={key} value={key}>{label}</option>)}
             </select>
+{routingControls}
+
+{isoControls}
+
           </label>
           {toaDoPhong && (
             <div className="gis-room-map">
@@ -308,6 +723,23 @@ function TienIchGIS({ phong }) {
                 scrollWheelZoom={false} style={{ width: '100%', height: 320 }}>
                 <DieuHuongBanDoGIS diemDuocChon={diemDuocChon} />
                 <TileLayer url={ESRI_TILES} attribution={ESRI_ATTRIBUTION} />
+
+    <ChiDuongGIS
+        api={API}
+        roomId={phong.id}
+        poi={routeEnabled ? routePoi : null}
+        mode={routeMode}
+        onResult={setRouteResult}
+    />
+
+
+
+    <IsochroneLayer
+      data={isoData}
+      minutes={isoMinutes}
+    />
+
+
                 <Marker position={toaDoPhong} icon={GHIM}>
                   <Popup><strong>🏠 {phong.title}</strong><div>Vị trí phòng trọ</div></Popup>
                 </Marker>
@@ -393,43 +825,6 @@ function App() {
     setAppConfirm(null)
     if (resolve) resolve(accepted)
   }
-  // BƯỚC 82: Dự đoán giá thuê KNN từ backend.
-  const [dienTichDuDoan, setDienTichDuDoan] = useState('25')
-  const [khuVucDuDoan, setKhuVucDuDoan] = useState('')
-  const [ketQuaDuDoan, setKetQuaDuDoan] = useState(null)
-  const [loiDuDoan, setLoiDuDoan] = useState('')
-  const [dangDuDoan, setDangDuDoan] = useState(false)
-
-  const duDoanGiaThue = async (event) => {
-    event.preventDefault()
-    const area = Number(dienTichDuDoan)
-    if (!Number.isFinite(area) || area < 5 || area > 300) {
-      setLoiDuDoan('Diện tích phải từ 5 đến 300 m².')
-      setKetQuaDuDoan(null)
-      return
-    }
-    setDangDuDoan(true)
-    setLoiDuDoan('')
-    setKetQuaDuDoan(null)
-    try {
-      const params = new URLSearchParams({ area: String(area), district: khuVucDuDoan.trim() })
-      const response = await fetch(`${API}/api/rooms/predict-price?${params}`)
-      const payload = await response.json()
-      if (!response.ok) {
-        const detail = payload.detail
-        throw new Error(typeof detail === 'string' ? detail : 'Không thể dự đoán giá thuê lúc này.')
-      }
-      if (!payload.data || !Number.isFinite(Number(payload.data.predicted_price))) {
-        throw new Error('Dữ liệu dự đoán từ máy chủ không hợp lệ.')
-      }
-      setKetQuaDuDoan(payload.data)
-    } catch (error) {
-      setLoiDuDoan(error.message || 'Không thể kết nối máy chủ.')
-    } finally {
-      setDangDuDoan(false)
-    }
-  }
-
   const [showMap, setShowMap] = useState(false)
   const [dangVeVung, setDangVeVung] = useState(false)
   const [dinhDangVe, setDinhDangVe] = useState([])
@@ -614,19 +1009,7 @@ function App() {
       // BƯỚC 85.11: Đồng bộ tọa độ từ PostGIS khi API danh sách cũ
       // chưa trả latitude/longitude. Chỉ hỏi GIS cho phòng thiếu tọa độ.
       // Không làm hỏng việc tải danh sách nếu GIS tạm thời không hoạt động.
-      const roomsWithCoordinates = await Promise.all(rooms.map(async (room) => {
-        if (coToaDoHopLe(room) || room.status !== 'da_duyet') return room
-        try {
-          const gisResponse = await fetch(`${API}/api/gis/rooms/${room.id}/summary`, { cache: 'no-store' })
-          if (!gisResponse.ok) return room
-          const gisResult = await gisResponse.json()
-          const summary = gisResult.data
-          if (!summary || !coToaDoHopLe(summary)) return room
-          return { ...room, latitude: Number(summary.latitude), longitude: Number(summary.longitude) }
-        } catch {
-          return room
-        }
-      }))
+      const roomsWithCoordinates = rooms
 
       setPhongTro(
         roomsWithCoordinates
@@ -1887,7 +2270,7 @@ function App() {
         )}
 
         {/* BUOC_92_AI_DU_DOAN_GIA */}
-        <RentPricePredictor />
+        
 
         <div className="content-layout">
 
@@ -2114,7 +2497,17 @@ function App() {
                       style={{ ...styles.button, background: trangDangXem === 1 ? '#94a3b8' : '#2563eb', opacity: trangDangXem === 1 ? 0.65 : 1 }}>
                       ← Trang trước
                     </button>
-                    {Array.from({ length: tongSoTrang }, (_, i) => i + 1).map((trang) => (
+                    {Array.from(
+                      {
+                        length: Math.min(
+                          5,
+                          tongSoTrang -
+                          Math.floor((trangDangXem - 1) / 5) * 5
+                        )
+                      },
+                      (_, i) =>
+                        Math.floor((trangDangXem - 1) / 5) * 5 + i + 1
+                    ).map((trang) => (
                       <button key={trang} type="button" aria-label={`Trang ${trang}`} aria-current={trang === trangDangXem ? 'page' : undefined}
                         onClick={() => chuyenTrang(trang)}
                         style={{ ...styles.button, minWidth: 40, background: trang === trangDangXem ? '#1d4ed8' : '#e2e8f0', color: trang === trangDangXem ? '#fff' : '#334155' }}>
@@ -2141,33 +2534,9 @@ function App() {
               <button type="button" onClick={moPhongYeuThich} style={{ display: 'block', width: '100%', textAlign: 'left', border: 0, background: 'transparent', padding: '10px 0', cursor: 'pointer', font: 'inherit', color: 'inherit' }}>♡ Phòng trọ đã lưu ({daLuu.length})</button>
             </div>
 
-            <section className="side-box prediction-box" id="du-doan-gia" aria-label="Dự đoán giá thuê">
-              <h3>💰 Dự đoán giá thuê KNN</h3>
-              <p>Ước lượng từ các tin phòng trọ đã duyệt trên hệ thống.</p>
-              <form onSubmit={duDoanGiaThue} className="prediction-form">
-                <label htmlFor="dien-tich-du-doan">Diện tích (m²)</label>
-                <input id="dien-tich-du-doan" type="number" min="5" max="300" step="0.1" required
-                  value={dienTichDuDoan} onChange={(e) => setDienTichDuDoan(e.target.value)} />
-                <label htmlFor="khu-vuc-du-doan">Quận / huyện (không bắt buộc)</label>
-                <input id="khu-vuc-du-doan" type="text" maxLength="100" placeholder="Ví dụ: Cầu Giấy"
-                  value={khuVucDuDoan} onChange={(e) => setKhuVucDuDoan(e.target.value)} />
-                <button type="submit" disabled={dangDuDoan}>
-                  {dangDuDoan ? 'Đang tính giá...' : 'Dự đoán giá thuê'}
-                </button>
-              </form>
-              {loiDuDoan && <p className="prediction-error" role="alert">{loiDuDoan}</p>}
-              {ketQuaDuDoan && (
-                <div className="prediction-result" aria-live="polite">
-                  <p>Giá thuê ước lượng</p>
-                  <strong>{tien(ketQuaDuDoan.predicted_price)} / tháng</strong>
-                  <p>Khoảng tham khảo: {tien(ketQuaDuDoan.suggested_min_price)} – {tien(ketQuaDuDoan.suggested_max_price)}</p>
-                  <small>Dựa trên {ketQuaDuDoan.sample_count} tin phù hợp; sử dụng {ketQuaDuDoan.neighbors_used} láng giềng gần nhất.</small>
-                  {Array.isArray(ketQuaDuDoan.warnings) && ketQuaDuDoan.warnings.map((warning, index) => (
-                    <p className="prediction-warning" key={index}>⚠ {warning}</p>
-                  ))}
-                  <small>{ketQuaDuDoan.note}</small>
-                </div>
-              )}
+            <section className="side-box prediction-box" id="du-doan-gia">
+              <h3>Định giá thông minh</h3>
+              <p>Chọn một tin đăng và mở chi tiết để xem giá thuê tham khảo theo diện tích và vị trí.</p>
             </section>
 
             <div
@@ -2449,7 +2818,10 @@ function App() {
                 'Chưa có mô tả chi tiết.'}
             </p>
 
-            <TienIchGIS phong={phongChiTiet} />
+            <>
+  <CanhBaoGiaAI roomId={phongChiTiet.id}/>
+  <TienIchGIS phong={phongChiTiet} />
+</>
 
             {/* VIDEO PHÒNG */}
             {phongChiTiet.video && (
@@ -3340,6 +3712,7 @@ function App() {
       )}
 
             {/* DASHBOARD_AI_BUOC_87 */}
+      {nguoiDung?.role === 'quan_tri' && (
       <button
         type="button"
         onClick={() => setShowDashboardAI(true)}
@@ -3358,10 +3731,11 @@ function App() {
           boxShadow: '0 8px 25px rgba(37,99,235,.3)',
         }}
       >
-        📊 Dashboard AI
+        📊 Trung tâm phân tích
       </button>
+      )}
 
-      {showDashboardAI && (
+      {showDashboardAI && nguoiDung?.role === 'quan_tri' && (
         <DashboardAI onClose={() => setShowDashboardAI(false)} />
       )}
       {/* THÔNG BÁO CỦA ỨNG DỤNG */}

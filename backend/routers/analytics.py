@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 import csv
 import math
 
@@ -30,7 +30,7 @@ def so_thuc(value):
 
 @router.get("/dashboard")
 def dashboard_ai():
-    phong = doc_csv("rooms_clean_normalized.csv")
+    phong = doc_csv("datasets/rooms_clean_normalized.csv")
 
     if not phong:
         raise HTTPException(
@@ -111,10 +111,10 @@ def dashboard_ai():
 @router.get("/models")
 def ket_qua_mo_hinh():
     return {
-        "knn": doc_csv("danh_gia_knn_buoc86.csv"),
-        "random_forest": doc_csv("danh_gia_random_forest_buoc86.csv"),
-        "model_comparison": doc_csv("so_sanh_3_mo_hinh_buoc86.csv"),
-        "shap": doc_csv("shap_feature_importance_buoc86.csv"),
+        "knn": doc_csv("legacy_ml/danh_gia_knn_buoc86.csv"),
+        "random_forest": doc_csv("legacy_ml/danh_gia_random_forest_buoc86.csv"),
+        "model_comparison": doc_csv("legacy_ml/so_sanh_3_mo_hinh_buoc86.csv"),
+        "shap": doc_csv("legacy_ml/shap_feature_importance_buoc86.csv"),
         "note": (
             "Các mô hình được thử nghiệm trên tập dữ liệu rất nhỏ. "
             "Không sử dụng kết quả này để khẳng định độ chính xác thực tế."
@@ -125,9 +125,9 @@ def ket_qua_mo_hinh():
 @router.get("/anomalies")
 def phong_bat_thuong():
     return {
-        "iqr": doc_csv("bao_cao_bat_thuong_buoc86.csv"),
-        "isolation_forest": doc_csv("isolation_forest_buoc86.csv"),
-        "comparison": doc_csv("so_sanh_iqr_isolation_forest.csv"),
+        "iqr": doc_csv("legacy_ml/bao_cao_bat_thuong_buoc86.csv"),
+        "isolation_forest": doc_csv("legacy_ml/isolation_forest_buoc86.csv"),
+        "comparison": doc_csv("legacy_ml/so_sanh_iqr_isolation_forest.csv"),
         "note": (
             "Phòng được đánh dấu bất thường cần kiểm tra thủ công. "
             "Không đồng nghĩa với dữ liệu sai."
