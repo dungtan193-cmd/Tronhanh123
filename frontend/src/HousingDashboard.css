@@ -1,0 +1,285 @@
+.housing-dialog {
+  --housing-ink: #17273d;
+  --housing-muted: #52647a;
+  --housing-border: #d9e3ee;
+  --housing-accent: #184b89;
+  --housing-width: 1140px;
+  --housing-gutter: clamp(16px, 4vw, 36px);
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  background: #f2f6fa;
+  color: var(--housing-ink);
+  box-sizing: border-box;
+}
+
+.housing-dialog-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #fff;
+  border-bottom: 1px solid var(--housing-border);
+}
+
+.housing-dialog-toolbar,
+.housing-page {
+  width: min(100%, var(--housing-width));
+  padding-inline: var(--housing-gutter);
+  margin-inline: auto;
+}
+
+.housing-dialog-toolbar {
+  min-height: 70px;
+  padding-block: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.housing-dialog-brand {
+  color: var(--housing-accent);
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+#housing-dialog-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.housing-close,
+.housing-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--housing-border);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--housing-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.housing-close span {
+  font-size: 20px;
+  line-height: 1;
+  color: var(--housing-muted);
+}
+
+.housing-close:hover,
+.housing-retry:hover,
+.housing-navigation button:hover {
+  background: #eef4fb;
+}
+
+.housing-dialog button:focus-visible {
+  outline: 2px solid var(--housing-accent);
+  outline-offset: 2px;
+}
+
+.housing-retry {
+  margin-top: 12px;
+}
+
+.housing-page {
+  padding-block: clamp(24px, 5vw, 48px) 40px;
+}
+
+.housing-page-heading h1 {
+  margin: 0 0 8px;
+  font-size: clamp(27px, 4vw, 40px);
+  line-height: 1.13;
+  letter-spacing: -.035em;
+}
+
+.housing-page-heading p {
+  color: var(--housing-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.housing-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block: 24px 22px;
+  padding: 6px;
+  border: 1px solid var(--housing-border);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.housing-navigation button {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--housing-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.housing-navigation button[aria-pressed="true"] {
+  background: #19497e;
+  color: #fff;
+}
+
+.housing-overview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.housing-panel,
+.housing-median {
+  padding: clamp(16px, 3vw, 26px);
+  border: 1px solid var(--housing-border);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.housing-overview h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.housing-median {
+  background: linear-gradient(115deg, #173d6b, #21528a);
+  border-color: #173d6b;
+  color: #fff;
+}
+
+.housing-median-value {
+  margin-block: 8px;
+  font-size: clamp(32px, 5vw, 48px);
+  font-weight: 700;
+  letter-spacing: -.04em;
+  line-height: 1.12;
+  font-variant-numeric: tabular-nums;
+}
+
+.housing-median-value span {
+  display: inline-block;
+  font-size: 16px;
+  letter-spacing: normal;
+}
+
+.housing-median > p:last-child {
+  max-width: 44ch;
+  color: #e6effa;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.housing-dataset-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.housing-dataset-stats > div {
+  display: grid;
+  align-content: space-between;
+  gap: 10px;
+  padding: 12px 10px;
+  border-radius: 9px;
+  background: #eef4fa;
+}
+
+.housing-dataset-stats dt,
+.housing-panel-caption {
+  color: var(--housing-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.housing-dataset-stats dd {
+  color: var(--housing-accent);
+  font-size: clamp(19px, 2.6vw, 26px);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.housing-dataset-stats dd span {
+  font-size: 14px;
+}
+
+.housing-panel-caption {
+  margin-top: 4px;
+}
+
+.housing-price-list {
+  margin-top: 12px;
+}
+
+.housing-price-list div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding-block: 11px;
+  border-bottom: 1px solid var(--housing-border);
+  font-size: 15px;
+}
+
+.housing-price-list div:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.housing-price-list dd {
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.housing-method p,
+.housing-data-note {
+  color: var(--housing-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.housing-method p {
+  margin-top: 10px;
+}
+
+.housing-method .housing-method-example,
+.housing-data-note {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #eaf2fb;
+  color: #284768;
+}
+
+.housing-data-note {
+  margin-bottom: 14px;
+}
+
+@media (max-width: 780px) {
+  .housing-overview {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .housing-navigation button {
+    flex: 1 1 40%;
+    padding-inline: 8px;
+  }
+}

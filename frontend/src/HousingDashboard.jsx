@@ -1,13 +1,22 @@
-// HOUSING_AI_DASHBOARD_V1
+import { useEffect, useState } from "react";
 import HousingAI from "./HousingAI";
 import HousingAnalytics from "./HousingAnalytics";
-// HOUSING_ANALYTICS_TAB_V1
-import React, { useEffect, useState } from "react";
 
 const API = "http://localhost:8000/api/housing";
 
+const integerFormat = new Intl.NumberFormat("vi-VN", {maximumFractionDigits: 0});
+const areaFormat = new Intl.NumberFormat("vi-VN", {maximumFractionDigits: 2});
+const percentFormat = new Intl.NumberFormat("vi-VN", {style: "percent", maximumFractionDigits: 2});
+
 const money = (value) =>
-  Number(value || 0).toLocaleString("vi-VN", {maximumFractionDigits: 0}) + " đ";
+  `${integerFormat.format(value || 0)} đ`;
+
+const TABS = [
+  ["overview", "Tổng quan"],
+  ["districts", "Theo quận/huyện"],
+  ["advanced_ai", "Định giá bằng AI"],
+  ["analytics", "Phân tích thị trường"]
+];
 
 const LABELS = {
   area: "Diện tích",
@@ -41,18 +50,6 @@ const LABELS = {
 };
 
 const styles = {
-  page: {
-    padding: 24,
-    background: "#f4f7fb",
-    color: "#172033",
-    minHeight: "100%"
-  },
-  grid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))",
-    gap: 16,
-    marginBottom: 24
-  },
   card: {
     background: "#fff",
     border: "1px solid #e2e8f0",
@@ -71,20 +68,65 @@ const styles = {
   }
 };
 
-function Stat({ label, value }) {
+function HousingOverview({ summary }) {
+  const exampleSalePrice = 1_000_000_000;
+  const exampleMonthlyRent = exampleSalePrice * summary.rental_yield / 12;
+
   return (
-    <div style={styles.card}>
-      <div style={{ color: "#64748b", fontSize: 14 }}>
-        {label}
-      </div>
-      <div style={{
-        fontSize: 25,
-        fontWeight: 700,
-        color: "#1d4ed8",
-        marginTop: 10
-      }}>
-        {value}
-      </div>
+    <div className="housing-overview">
+      <section className="housing-median" aria-labelledby="housing-median-title">
+        <h2 id="housing-median-title">Giá thuê trung vị</h2>
+        <p className="housing-median-value">
+          {integerFormat.format(summary.median_price)} <span>đ/tháng</span>
+        </p>
+        <p>Một nửa số nhà trong bộ dữ liệu có giá thuê ước tính bằng hoặc thấp hơn mức này.</p>
+      </section>
+
+      <section className="housing-panel" aria-labelledby="housing-dataset-title">
+        <h2 id="housing-dataset-title">Quy mô bộ dữ liệu</h2>
+        <dl className="housing-dataset-stats">
+          <div>
+            <dt>Số căn nhà</dt>
+            <dd>{integerFormat.format(summary.total_rooms)}</dd>
+          </div>
+          <div>
+            <dt>Số quận/huyện</dt>
+            <dd>{integerFormat.format(summary.district_count)}</dd>
+          </div>
+          <div>
+            <dt>Diện tích trung bình</dt>
+            <dd>{areaFormat.format(summary.average_area)} <span>m²</span></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="housing-panel" aria-labelledby="housing-range-title">
+        <h2 id="housing-range-title">Khoảng giá thuê ước tính</h2>
+        <p className="housing-panel-caption">Đơn vị đồng/tháng</p>
+        <dl className="housing-price-list">
+          <div>
+            <dt>Thấp nhất</dt>
+            <dd>{integerFormat.format(summary.min_price)}</dd>
+          </div>
+          <div>
+            <dt>Trung bình</dt>
+            <dd>{integerFormat.format(summary.average_price)}</dd>
+          </div>
+          <div>
+            <dt>Cao nhất</dt>
+            <dd>{integerFormat.format(summary.max_price)}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section className="housing-panel housing-method" aria-labelledby="housing-method-title">
+        <h2 id="housing-method-title">Giá thuê được tính thế nào?</h2>
+        <p>Giá thuê mỗi tháng được tính từ giá bán, với tỷ suất cho thuê giả định {percentFormat.format(summary.rental_yield)}/năm.</p>
+        <p className="housing-method-example">
+          Nhà giá bán 1 tỷ đồng có giá thuê ước tính <strong>{money(exampleMonthlyRent)}/tháng</strong>.
+        </p>
+        <p>Bộ dữ liệu dùng giá thuê quy đổi và tọa độ mô phỏng. Giá thuê thực tế và địa chỉ cần được xác minh riêng.</p>
+      </section>
     </div>
   );
 }
@@ -133,8 +175,6 @@ export default function HousingDashboard() {
 
     async function load() {
       try {
-        setError("");
-
         const responses = await Promise.all(
           ["summary", "districts", "geocode", "features"]
             .map(path =>
@@ -146,7 +186,7 @@ export default function HousingDashboard() {
         );
 
         if (responses.some(r => !r.ok)) {
-          throw new Error("Không thể tải dữ liệu");
+          throw new Error("Không tải được dữ liệu nhà ở. Hãy thử lại.");
         }
 
         const [summary, districts, geocode, features] =
@@ -176,9 +216,12 @@ export default function HousingDashboard() {
 
   if (error) {
     return (
-      <div style={styles.page}>
-        <p>{error}</p>
-        <button onClick={() => setReload(v => v + 1)}>
+      <div className="housing-page">
+        <p role="alert">{error}</p>
+        <button type="button" className="housing-retry" onClick={() => {
+          setError("");
+          setReload(v => v + 1);
+        }}>
           Thử lại
         </button>
       </div>
@@ -187,93 +230,40 @@ export default function HousingDashboard() {
 
   if (!data) {
     return (
-      <div style={styles.page}>
-        Đang tải dữ liệu...
+      <div className="housing-page" role="status">
+        Đang tải dữ liệu nhà ở…
       </div>
     );
   }
 
   const s = data.summary;
 
-  const tabs = [
-    ["overview", "Tổng quan"],
-    ["districts", "Phân bố khu vực"],
-["advanced_ai", "Định giá thông minh"],
-    ["analytics", "Phân tích thị trường"]
-  ];
-
   return (
-    <div style={styles.page}>
+    <div className="housing-page">
+      <header className="housing-page-heading">
+        <h1>Dữ liệu nhà ở Hà Nội</h1>
+        <p>Nguồn dữ liệu VN Housing Dataset (2019–2020)</p>
+      </header>
 
-      <h2>Tổng quan dữ liệu nhà ở Hà Nội</h2>
-
-      <p style={{ color: "#64748b" }}>
-        Nguồn: VN Housing Dataset 2019–2020
-      </p>
-
-      <div style={{
-        background: "#fff7ed",
-        border: "1px solid #fed7aa",
-        borderRadius: 8,
-        padding: 14,
-        marginBottom: 20
-      }}>
-        Tọa độ nhà được mô phỏng, không phải địa chỉ đã xác minh. Giá thuê được ước tính từ giá bán với tỷ suất
-        cho thuê giả định 3%/năm. Đây không phải
-        giá thuê thực tế đã quan sát.
-      </div>
-
-      <div style={styles.grid}>
-        <Stat label="Số nhà trong bộ dữ liệu" value={s.total_rooms}/>
-
-
-        <Stat label="Quận/huyện" value={s.district_count}/>
-        <Stat label="Giá thuê trung bình"
-              value={money(s.average_price)}/>
-        <Stat label="Giá thuê trung vị"
-              value={money(s.median_price)}/>
-        <Stat label="Diện tích trung bình"
-              value={`${s.average_area.toFixed(2)} m²`}/>
-      </div>
-
-      <div style={{
-        display: "flex",
-        flexWrap: "wrap",
-        gap: 10,
-        marginBottom: 20
-      }}>
-        {tabs.map(([id, label]) => (
+      <nav className="housing-navigation" aria-label="Các mục phân tích nhà ở">
+        {TABS.map(([id, label]) => (
           <button
             key={id}
+            type="button"
+            aria-pressed={tab === id}
             onClick={() => setTab(id)}
-            style={{
-              border: "1px solid #dbe3ef",
-              borderRadius: 8,
-              padding: "10px 16px",
-              cursor: "pointer",
-              background: tab === id ? "#1d4ed8" : "#fff",
-              color: tab === id ? "#fff" : "#172033"
-            }}
           >
             {label}
           </button>
         ))}
-      </div>
+      </nav>
 
-      {tab === "overview" && (
-        <div style={styles.card}>
-          <h3 style={styles.heading}>
-            Khoảng giá thuê ước tính
-          </h3>
-          <Table
-            headers={["Chỉ tiêu", "Giá trị"]}
-            rows={[
-              ["Giá thấp nhất", money(s.min_price)],
-              ["Giá cao nhất", money(s.max_price)],
-              ["Giá trung vị", money(s.median_price)]
-            ]}
-          />
-        </div>
+      {tab === "overview" && <HousingOverview summary={s} />}
+
+      {tab !== "overview" && (
+        <p className="housing-data-note">
+          Giá thuê được quy đổi từ giá bán với tỷ suất giả định {percentFormat.format(s.rental_yield)}/năm. Tọa độ nhà được mô phỏng.
+        </p>
       )}
 
       {tab === "districts" && (

@@ -525,7 +525,7 @@ a {
   font-size: 10px;
 }
 
-.room-footer button {
+.room-footer a {
   background: transparent;
   border: none;
   color: #168653;
@@ -921,7 +921,7 @@ button, input, select, textarea { font-family: inherit; }
 .room-details strong { font-size: 18px; }
 .room-details span { font-size: 15px; }
 .room-footer span { font-size: 13px; }
-.room-footer button { font-size: 14px; }
+.room-footer a { font-size: 14px; }
 .image-label { font-size: 12px; }
 .no-result { font-size: 16px; }
 
@@ -967,3 +967,68 @@ button, input, select, textarea { font-family: inherit; }
 .prediction-result small { color: #475569; line-height: 1.5; display: block; }
 .prediction-error { color: #b91c1c; font-size: 13px; }
 .prediction-warning { color: #92400e; font-size: 12px; }
+
+/* Ghim phòng trọ và cụm phòng trên bản đồ */
+.tronhanh-map-pin::before {
+  content: '';
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  width: 15px;
+  height: 6px;
+  transform: translateX(-50%);
+  background: radial-gradient(ellipse, #172c2599, transparent 74%);
+}
+
+.tronhanh-map-pin-body {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 20px;
+  height: 20px;
+  transform: translateX(-50%) rotate(-45deg);
+  border: 1px solid #0c583f;
+  border-radius: 50% 50% 50% 2px;
+  background: linear-gradient(135deg, #45ae81, #198461 58%, #14654c);
+  box-shadow: inset 0 1px 1px #ffffff70;
+}
+
+.tronhanh-map-pin-body::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: #f2fff7;
+  box-shadow: inset 0 1px 2px #144c4a55;
+}
+
+.tronhanh-map-cluster {
+  display: grid;
+  place-items: center;
+  border: 1px solid #6c9f87;
+  border-radius: 50%;
+  background: #edf9f2;
+  color: #174c37;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 4px #224c3933;
+}
+
+.tronhanh-map-cluster:hover {
+  border-color: #247452;
+  background: #d2f0df;
+}
+
+.tronhanh-map-cluster-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#ban-do[data-drawing] :is(.tronhanh-map-pin, .tronhanh-map-cluster) {
+  pointer-events: none;
+}

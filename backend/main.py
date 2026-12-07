@@ -8,6 +8,7 @@ from backend.routers.analytics_charts import router as analytics_charts_router
 
 
 from pathlib import Path
+import logging
 
 from backend.gis_buoc85_6 import router as gis_router
 
@@ -27,11 +28,13 @@ from database.connection import ket_noi_db
 
 from backend.routers.auth import router as auth_router
 
-from backend.routers.rooms import router as rooms_router
+from backend.routers.rooms import router as rooms_router, tao_cot_lien_he_tin_dang
 
 from backend.routers.admin import router as admin_router
 
 from backend.routers.favorites import router as favorites_router
+from backend.routers.support_chat import router as support_chat_router
+from backend.routers.room_notifications import router as room_notifications_router, tao_bang_thong_bao
 
 from backend.routers.analytics import router as analytics_router
 
@@ -69,16 +72,15 @@ from contextlib import asynccontextmanager
 @asynccontextmanager
 
 async def tronhanh_lifespan(app: FastAPI):
-
-    # Legacy AI refresh disabled
-
     try:
-
-        yield
-
-    finally:
-
-        pass
+        tao_cot_lien_he_tin_dang()
+    except Exception:
+        logging.getLogger(__name__).exception("Không thể khởi tạo thông tin liên hệ tin đăng")
+    try:
+        tao_bang_thong_bao()
+    except Exception:
+        logging.getLogger(__name__).exception("Không thể khởi tạo thông báo tin đăng")
+    yield
 
 
 
@@ -163,6 +165,8 @@ app.include_router(rooms_router)
 app.include_router(admin_router)
 
 app.include_router(favorites_router)
+app.include_router(support_chat_router)
+app.include_router(room_notifications_router)
 
 # Legacy AI router disabled
 

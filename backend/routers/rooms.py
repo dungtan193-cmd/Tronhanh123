@@ -1,5 +1,7 @@
-from fastapi import APIRouter, HTTPException, Request, UploadFile, File, Form
+from contextlib import closing
+from fastapi import APIRouter, HTTPException, Request, Response, UploadFile, File, Form
 from pathlib import Path
+import re
 from typing import Optional
 from math import isfinite
 from statistics import median
@@ -8,6 +10,18 @@ from uuid import uuid4
 from database.connection import ket_noi_db
 
 router = APIRouter(prefix="/api/rooms", tags=["Quản lý phòng trọ"])
+
+
+def tao_cot_lien_he_tin_dang():
+    conn = ket_noi_db()
+    if conn is None:
+        raise RuntimeError("Không kết nối được cơ sở dữ liệu!")
+    with closing(conn), conn, conn.cursor() as cursor:
+        cursor.execute("""
+            ALTER TABLE rooms
+                ADD COLUMN IF NOT EXISTS contact_name VARCHAR(100),
+                ADD COLUMN IF NOT EXISTS contact_phone VARCHAR(25)
+        """)
 
 
 def kiem_tra_toa_do(latitude: Optional[float], longitude: Optional[float]):
@@ -457,7 +471,8 @@ def thong_ke_phong_tro():
 
 
 @router.get("/my")
-def danh_sach_tin_cua_toi(request: Request):
+def danh_sach_tin_cua_toi(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
     user_id = kiem_tra_tai_khoan_hoat_dong(request)
 
     if not user_id:
@@ -481,7 +496,8 @@ def danh_sach_tin_cua_toi(request: Request):
 
         cursor.execute("""
             SELECT id, user_id, title, address, district,
-                   price, area, description, image, status, created_at, latitude, longitude
+                   price, area, description, image, status, created_at, latitude, longitude,
+                   contact_name, contact_phone
             FROM rooms
             WHERE user_id = %s
             ORDER BY created_at DESC, id DESC
@@ -510,6 +526,8 @@ def danh_sach_tin_cua_toi(request: Request):
                 ),
                 "latitude": row[11],
                 "longitude": row[12],
+                "contact_name": row[13],
+                "contact_phone": row[14],
                 "images": media["images"],
                 "video": media["video"]
             })
@@ -637,9 +655,50 @@ def phong_lien_quan(room_id: int, limit: int = 6):
         conn.close()
 
 
+def so_lien_he_hop_le(phone):
+    number = re.sub(r"[\s().-]", "", phone or "")
+    return number if re.fullmatch(r"\+?[0-9]{8,15}", number) else None
+
+
+def chuan_hoa_lien_he_tin_dang(contact_name, contact_phone):
+    name = (contact_name or "").strip()
+    phone = (contact_phone or "").strip()
+    if len(name) > 100:
+        raise HTTPException(status_code=422, detail="Tên người liên hệ tối đa 100 ký tự.")
+    number = so_lien_he_hop_le(phone)
+    if phone and (len(phone) > 25 or number is None):
+        raise HTTPException(status_code=422, detail="Số điện thoại liên hệ không hợp lệ.")
+    return name or None, number
+
+
+@router.get("/{room_id}/contact")
+def lien_he_nguoi_dang(room_id: int, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    conn = ket_noi_db()
+    if conn is None:
+        raise HTTPException(status_code=503, detail="Không kết nối được cơ sở dữ liệu!")
+
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                SELECT COALESCE(r.contact_phone, u.phone) FROM rooms AS r
+                JOIN users AS u ON u.id = r.user_id AND u.is_active IS NOT FALSE
+                WHERE r.id = %s AND r.status = 'da_duyet' AND r.is_active = TRUE
+                  AND (to_jsonb(r)->>'dataset_batch') IS DISTINCT FROM 'HOUSING_1000_V1'
+            """, (room_id,))
+            row = cursor.fetchone()
+            phone = so_lien_he_hop_le(row[0]) if row else None
+        if phone is None:
+            raise HTTPException(status_code=404, detail="Tin này chưa có số điện thoại liên hệ.")
+        return {"phone": phone}
+    finally:
+        conn.close()
+
+
 @router.get("/{room_id}")
-def chi_tiet_phong(room_id: int):
-    """Chi tiết tin đã duyệt; mỗi lần gọi API được tính một lượt xem."""
+def chi_tiet_phong(room_id: int, request: Request, response: Response):
+    """Trả chi tiết tin công khai hoặc bản xem trước thuộc người đăng."""
+    response.headers["Cache-Control"] = "no-store"
     conn = ket_noi_db()
     if conn is None:
         raise HTTPException(status_code=503, detail="Không kết nối được cơ sở dữ liệu!")
@@ -647,23 +706,38 @@ def chi_tiet_phong(room_id: int):
     try:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT id, user_id, title, address, district, price, area,
-                   description, image, status, created_at, latitude, longitude
-            FROM rooms WHERE id = %s AND status = 'da_duyet' AND is_active = TRUE
-        """, (room_id,))
+            SELECT r.id, r.user_id, r.title, r.address, r.district, r.price, r.area,
+                   r.description, r.image, r.status, r.created_at, r.latitude, r.longitude,
+                   COALESCE(to_jsonb(r)->>'dataset_batch' = 'HOUSING_1000_V1', FALSE),
+                   CASE WHEN u.id IS NOT NULL THEN COALESCE(r.contact_name, NULLIF(BTRIM(u.full_name), ''), u.username) END,
+                   CASE WHEN u.id IS NOT NULL THEN COALESCE(r.contact_phone, u.phone) END
+            FROM rooms AS r
+            LEFT JOIN users AS u ON u.id = r.user_id AND u.is_active IS NOT FALSE
+            WHERE r.id = %s AND r.is_active = TRUE
+              AND (r.status = 'da_duyet' OR u.id = %s)
+        """, (room_id, request.session.get("user_id")))
         row = cursor.fetchone()
         if row is None:
-            raise HTTPException(status_code=404, detail="Không tìm thấy phòng đã duyệt!")
-        _tao_bang_luot_xem(cursor)
-        cursor.execute("""
-            INSERT INTO room_view_counts (room_id, view_count)
-            VALUES (%s, 1)
-            ON CONFLICT (room_id) DO UPDATE
-            SET view_count = room_view_counts.view_count + 1
-            RETURNING view_count
-        """, (room_id,))
-        views = cursor.fetchone()[0]
-        data = _phong_thanh_dict(cursor, row, views)
+            raise HTTPException(status_code=404, detail="Không tìm thấy tin đăng này.")
+        public_listing = row[9] == "da_duyet"
+        views = 0
+        if public_listing:
+            _tao_bang_luot_xem(cursor)
+            cursor.execute("""
+                INSERT INTO room_view_counts (room_id, view_count)
+                VALUES (%s, 1)
+                ON CONFLICT (room_id) DO UPDATE
+                SET view_count = room_view_counts.view_count + 1
+                RETURNING view_count
+            """, (room_id,))
+            views = cursor.fetchone()[0]
+        is_reference, poster_name, poster_phone = row[13:16]
+        data = _phong_thanh_dict(cursor, row[:13], views)
+        data["is_reference"] = is_reference
+        data["poster"] = None if is_reference else {
+            "name": poster_name,
+            "has_phone": public_listing and so_lien_he_hop_le(poster_phone) is not None,
+        }
         conn.commit()
         return {"status": "success", "data": data}
     except HTTPException:
@@ -689,6 +763,8 @@ def dang_tin(
     description: str = Form(...),
     latitude: Optional[float] = Form(default=None),
     longitude: Optional[float] = Form(default=None),
+    contact_name: Optional[str] = Form(default=None),
+    contact_phone: Optional[str] = Form(default=None),
     images: list[UploadFile] = File(default=[]),
     video: Optional[UploadFile] = File(default=None)
 ):
@@ -700,6 +776,7 @@ def dang_tin(
     kiem_tra_toa_do(latitude, longitude)
 
     kiem_tra_noi_dung_phong(title, address, district, price, area, description)
+    contact_name, contact_phone = chuan_hoa_lien_he_tin_dang(contact_name, contact_phone)
 
     if len(images) > MAX_IMAGES:
         raise HTTPException(status_code=400, detail="Mỗi tin đăng chỉ được tải tối đa 6 ảnh!")
@@ -742,14 +819,15 @@ def dang_tin(
         cursor.execute("""
             INSERT INTO rooms (
                 user_id, title, address, district,
-                price, area, description, image, status, latitude, longitude
+                price, area, description, image, status, latitude, longitude,
+                contact_name, contact_phone
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id
         """, (
             user_id, title.strip(), address.strip(), district.strip(), price, area,
             description.strip(), duong_dan_anh[0] if duong_dan_anh else None,
-            trang_thai, latitude, longitude
+            trang_thai, latitude, longitude, contact_name, contact_phone
         ))
 
         room_id = cursor.fetchone()[0]
@@ -819,6 +897,8 @@ class CapNhatPhongRequest(BaseModel):
     description: str = Field(min_length=1)
     latitude: Optional[float] = None
     longitude: Optional[float] = None
+    contact_name: Optional[str] = None
+    contact_phone: Optional[str] = None
 
 
 @router.put("/{room_id}")
@@ -834,6 +914,8 @@ def cap_nhat_phong(
             status_code=401,
             detail="Bạn cần đăng nhập để chỉnh sửa tin!"
         )
+
+    contact_name, contact_phone = chuan_hoa_lien_he_tin_dang(data.contact_name, data.contact_phone)
 
     conn = ket_noi_db()
 
@@ -890,6 +972,8 @@ def cap_nhat_phong(
                 description = %s,
                 latitude = COALESCE(%s, latitude),
                 longitude = COALESCE(%s, longitude),
+                contact_name = CASE WHEN %s THEN %s ELSE contact_name END,
+                contact_phone = CASE WHEN %s THEN %s ELSE contact_phone END,
                 status = %s
             WHERE id = %s AND user_id = %s
         """, (
@@ -901,6 +985,10 @@ def cap_nhat_phong(
             data.description.strip(),
             data.latitude,
             data.longitude,
+            "contact_name" in data.model_fields_set,
+            contact_name,
+            "contact_phone" in data.model_fields_set,
+            contact_phone,
             trang_thai,
             room_id,
             user_id

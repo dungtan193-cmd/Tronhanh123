@@ -1,8 +1,43 @@
-import React from "react";
+import { useEffect, useRef } from "react";
 import HousingDashboard from "./HousingDashboard";
-export default function DashboardAI({onClose}) {
- return <div style={{position:"fixed",inset:0,zIndex:21000,overflowY:"auto",background:"#f4f7fb"}}>
- <div style={{position:"sticky",top:0,zIndex:1001,background:"white",padding:14,display:"flex",justifyContent:"space-between"}}><strong>Tronhanh123 — Trung tâm phân tích</strong><button onClick={onClose}>Đóng</button></div>
- <HousingDashboard />
- </div>;
+import "./HousingDashboard.css";
+
+export default function DashboardAI({ onClose }) {
+  const dialogRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  function closeDashboard() {
+    dialogRef.current.close();
+    onClose();
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="housing-dialog"
+      aria-labelledby="housing-dialog-title"
+      onCancel={event => {
+        event.preventDefault();
+        closeDashboard();
+      }}
+    >
+      <header className="housing-dialog-header">
+        <div className="housing-dialog-toolbar">
+          <div>
+            <p className="housing-dialog-brand">Tronhanh123</p>
+            <p id="housing-dialog-title">Trung tâm phân tích</p>
+          </div>
+          <button type="button" className="housing-close" onClick={closeDashboard}>
+            Đóng <span aria-hidden="true">×</span>
+          </button>
+        </div>
+      </header>
+      <HousingDashboard />
+    </dialog>
+  );
 }

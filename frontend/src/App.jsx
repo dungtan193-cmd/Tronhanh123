@@ -4,26 +4,48 @@ import IsochroneLayer from "./components/IsochroneLayer";
 import BanDoChonViTri from "./components/BanDoChonViTri";
 import GISAnalysis from './pages/GISAnalysis'
 
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, Polygon, Polyline, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import './App.css'
+import './RentalDirectory.css'
 import DashboardAI from './DashboardAI'
 
 
 const API = 'http://localhost:8000'
+const CumGhimPhong = lazy(() => import('./components/CumGhimPhong'))
+const RoomDetailPage = lazy(() => import('./components/RoomDetailPage'))
+const SupportChat = lazy(() => import('./components/SupportChat'))
+const SupportInbox = lazy(() => import('./components/SupportChat').then(module => ({ default: module.SupportInbox })))
+const RoomNotifications = lazy(() => import('./components/RoomNotifications'))
 
 const HA_NOI = [21.0285, 105.8542]
 const ESRI_TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
 const ESRI_ATTRIBUTION = 'Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, OpenStreetMap contributors, and the GIS user community'
 
-// Ghim tự vẽ bằng CSS/SVG, không phụ thuộc vào CDN ảnh marker.
+const MUC_GIA = [
+  ['all', 'Tất cả'], ['under3', 'Dưới 3 triệu'], ['3to5', '3–5 triệu'], ['over5', 'Trên 5 triệu'],
+]
+
+const MUC_DIEN_TICH = [
+  ['all', 'Tất cả'], ['under20', 'Dưới 20 m²'], ['20to30', '20–30 m²'],
+  ['30to50', 'Trên 30–50 m²'], ['over50', 'Trên 50 m²'],
+]
+
+const DINH_DANG_SO = new Intl.NumberFormat('vi-VN')
+const duongDanPhong = (id) => `/phong/${id}`
+const FORM_TIN_DANG_TRONG = {
+  title: '', address: '', district: '', price: '', area: '', description: '',
+  latitude: '', longitude: '', contact_name: '', contact_phone: '',
+}
+
 const GHIM = L.divIcon({
   className: 'tronhanh-map-pin',
-  html: '<span style="display:block;width:24px;height:24px;background:#e11d48;border:3px solid white;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 2px 8px #0006"></span>',
-  iconSize: [30, 34],
-  iconAnchor: [15, 30],
+  html: '<span class="tronhanh-map-pin-body" aria-hidden="true"></span>',
+  iconSize: [32, 34],
+  iconAnchor: [16, 27],
+  popupAnchor: [0, -25],
 })
 
 function SuKienChonViTri({ onChange }) {
@@ -795,16 +817,78 @@ function namTrongDaGiac(lat, lng, dinh) {
 }
 
 function VeVungTrenBanDo({ dangVe, onThemDinh }) {
-  useMapEvents({ click(event) { if (dangVe) onThemDinh([event.latlng.lat, event.latlng.lng]) } })
+  const map = useMapEvents({ click(event) { if (dangVe) onThemDinh([event.latlng.lat, event.latlng.lng]) } })
+
+  useEffect(() => {
+    if (dangVe) map.closePopup()
+  }, [dangVe, map])
+
   return null
 }
 
-function App() {
-  if (window.location.pathname === '/gis-analysis') {
-    return <GISAnalysis />
-  }
+function GhimPhongTro({ phong }) {
+  const viDo = Number(phong.latitude)
+  const kinhDo = Number(phong.longitude)
+  const toaDo = useMemo(() => [viDo, kinhDo], [viDo, kinhDo])
 
+  return (
+    <Marker icon={GHIM} title={phong.title} riseOnHover position={toaDo}>
+      <Popup>
+        <div style={{ minWidth: 180, maxWidth: 250, color: '#1f2937' }}>
+          <strong>{phong.title}</strong>
+          <p style={{ margin: '6px 0' }}>{phong.address}</p>
+          <p style={{ margin: '6px 0', color: '#dc2626', fontWeight: 700 }}>{giaTrieu(phong.price)}</p>
+          <a href={duongDanPhong(phong.id)} style={{ ...styles.button, padding: '7px 12px', display: 'inline-block', color: '#fff' }}>
+            Xem chi tiết
+          </a>
+        </div>
+      </Popup>
+    </Marker>
+  )
+}
+
+function QuangCaoPhong({ viTri, anh, tieuDe, hanhDong, onClick }) {
+  return (
+    <aside className={`rental-ad rental-ad--${viTri}`} aria-label={`Quảng cáo ${tieuDe}`}>
+      <button type="button" onClick={onClick}>
+        <img src={anh} alt="" width="512" height="768" />
+        <span className="rental-ad-copy">
+          <span className="rental-ad-caption">Quảng cáo</span>
+          <strong>{tieuDe}</strong>
+          <span className="rental-ad-action">{hanhDong} <span aria-hidden="true">↗</span></span>
+        </span>
+      </button>
+    </aside>
+  )
+}
+
+function LienHeTinDang({ form, setForm, taiKhoan }) {
+  return (
+    <fieldset className="listing-contact-fields">
+      <legend>Thông tin liên hệ</legend>
+      <p>Thông tin sẽ hiển thị sau khi tin được duyệt. Để trống để dùng thông tin tài khoản.</p>
+      <label>
+        Tên người liên hệ
+        <input name="contact_name" autoComplete="name" style={styles.input} maxLength={100}
+          placeholder={taiKhoan?.full_name || 'Nhập tên người liên hệ'} value={form.contact_name}
+          onChange={event => setForm(previous => ({ ...previous, contact_name: event.target.value }))} />
+      </label>
+      <label>
+        Số điện thoại liên hệ
+        <input name="contact_phone" type="tel" autoComplete="tel" style={styles.input} maxLength={25}
+          placeholder={taiKhoan?.phone || 'Nhập số điện thoại liên hệ'} value={form.contact_phone}
+          onChange={event => setForm(previous => ({ ...previous, contact_phone: event.target.value }))} />
+      </label>
+    </fieldset>
+  )
+}
+
+function TrangTimPhong() {
+  const chiTietId = window.location.pathname.match(/^\/phong\/(\d+)\/?$/)?.[1]
+  const trangDanhSach = chiTietId ? '/' : ''
   const [showDashboardAI, setShowDashboardAI] = useState(false)
+  const [showSupportChat, setShowSupportChat] = useState(false)
+  const dangNhapDeChat = useRef(false)
   // Thông báo và xác nhận riêng của ứng dụng, không dùng hộp thoại trình duyệt.
   const [appNotice, setAppNotice] = useState(null)
   const [appConfirm, setAppConfirm] = useState(null)
@@ -825,7 +909,7 @@ function App() {
     setAppConfirm(null)
     if (resolve) resolve(accepted)
   }
-  const [showMap, setShowMap] = useState(false)
+  const [showMap, setShowMap] = useState(() => window.location.hash === '#ban-do')
   const [dangVeVung, setDangVeVung] = useState(false)
   const [dinhDangVe, setDinhDangVe] = useState([])
   const [vungDaChot, setVungDaChot] = useState(null)
@@ -902,11 +986,11 @@ function App() {
   const [loiTaiPhong, setLoiTaiPhong] = useState('')
 
   // TÌM KIẾM
-  const [tuKhoa, setTuKhoa] = useState('')
+  const [tuKhoa, setTuKhoa] = useState(() => new URLSearchParams(window.location.search).get('q') ?? '')
   const [khuVuc, setKhuVuc] = useState('')
-  const [khoangGia, setKhoangGia] = useState('all')
+  const [khoangGia, setKhoangGia] = useState(() => new URLSearchParams(window.location.search).get('gia') === 'under3' ? 'under3' : 'all')
   const [khoangDienTich, setKhoangDienTich] = useState('all')
-  const [loaiPhong, setLoaiPhong] = useState('all')
+  const [moBoLoc, setMoBoLoc] = useState(() => window.location.hash === '#bo-loc' || window.matchMedia('(min-width: 861px)').matches)
   const [sapXep, setSapXep] = useState('new')
   const [trangHienTai, setTrangHienTai] = useState(1)
   const [duLieuPhanTrang, setDuLieuPhanTrang] = useState({ data: [], total: 0, page: 1, total_pages: 1 })
@@ -946,16 +1030,7 @@ function App() {
 
   // ĐĂNG TIN
   const [showPost, setShowPost] = useState(false)
-  const [formDangTin, setFormDangTin] = useState({
-    title: '',
-    address: '',
-    district: '',
-    price: '',
-    area: '',
-    description: '',
-    latitude: '',
-    longitude: '',
-  })
+  const [formDangTin, setFormDangTin] = useState(FORM_TIN_DANG_TRONG)
   const [anhDaChon, setAnhDaChon] = useState([])
   const [videoDaChon, setVideoDaChon] = useState(null)
   const [anhXemTruoc, setAnhXemTruoc] = useState([])
@@ -967,7 +1042,7 @@ function App() {
   const [loadingMyRooms, setLoadingMyRooms] = useState(false)
   const [myRoomsError, setMyRoomsError] = useState('')
   const [editingRoom, setEditingRoom] = useState(null)
-  const [editForm, setEditForm] = useState({ title: '', address: '', district: '', price: '', area: '', description: '', latitude: '', longitude: '' })
+  const [editForm, setEditForm] = useState(FORM_TIN_DANG_TRONG)
   const [savingEdit, setSavingEdit] = useState(false)
   const [deletingRoomId, setDeletingRoomId] = useState(null)
 
@@ -986,12 +1061,7 @@ function App() {
   const [adminUsersMessage, setAdminUsersMessage] = useState('')
   const [processingUserId, setProcessingUserId] = useState(null)
 
-  // XEM CHI TIẾT VÀ LƯỚT ẢNH
-  const [phongChiTiet, setPhongChiTiet] = useState(null)
-  const [anhHienTai, setAnhHienTai] = useState(0)
-  const [anhLoi, setAnhLoi] = useState(false)
   const [anhLoiCard, setAnhLoiCard] = useState([])
-  const [viTriCham, setViTriCham] = useState(null)
 
   const taiDanhSachPhong = async () => {
     setDangTaiPhong(true)
@@ -1037,7 +1107,7 @@ function App() {
   }
 
   useEffect(() => {
-    taiDanhSachPhong()
+    if (!chiTietId) taiDanhSachPhong()
 
     fetch(`${API}/api/auth/me`, {
       credentials: 'include',
@@ -1048,10 +1118,9 @@ function App() {
         setNguoiDung(data.user || data.thong_tin || data)
       })
       .catch(() => {})
-  }, [])
+  }, [chiTietId])
 
-  // Tự kiểm tra phiên đăng nhập: khi Admin khóa tài khoản, đóng các
-  // cửa sổ riêng tư và đăng xuất trên giao diện mà không cần tải lại trang.
+  // Đồng bộ các cửa sổ riêng tư khi phiên đăng nhập thay đổi trên máy chủ.
   useEffect(() => {
     if (!nguoiDung?.id) return
 
@@ -1067,17 +1136,19 @@ function App() {
           cache: 'no-store',
         })
         if (!active) return
-        if (response.ok) return
-
         // Chỉ xử lý khi máy chủ xác nhận phiên không còn hợp lệ;
         // không đăng xuất vì lỗi mạng hoặc lỗi máy chủ tạm thời.
-        if (response.status !== 401 && response.status !== 403) return
+        if (!response.ok && response.status !== 401 && response.status !== 403) return
         const data = await response.json().catch(() => ({}))
         if (!active) return
+        const nextUser = response.ok ? data.user : null
+        if (response.ok && (!nextUser?.id || (nextUser.id === nguoiDung.id && nextUser.role === nguoiDung.role))) return
         const detail = String(data.detail || data.message || '')
         const biKhoa = response.status === 403 && /khóa|khoá|locked|inactive|vô hiệu|disabled/i.test(detail)
 
-        setNguoiDung(null)
+        setNguoiDung(nextUser)
+        setShowSupportChat(false)
+        setShowDashboardAI(false)
         setShowProfile(false)
         setShowPost(false)
         setShowMyRooms(false)
@@ -1094,9 +1165,13 @@ function App() {
           confirmResolver.current = null
         }
         setShowLogin(false)
-        thongBaoApp(biKhoa
-          ? 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.'
-          : 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 'error')
+        if (nextUser) {
+          thongBaoApp('Phiên đăng nhập của trình duyệt đã chuyển sang tài khoản khác.')
+        } else {
+          thongBaoApp(biKhoa
+            ? 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ quản trị viên.'
+            : 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 'error')
+        }
       } catch {
         // Mất kết nối tạm thời: không tự ý đăng xuất.
       } finally {
@@ -1112,7 +1187,7 @@ function App() {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [nguoiDung?.id])
+  }, [nguoiDung?.id, nguoiDung?.role])
 
   useEffect(() => {
     const urls = anhDaChon.map((file) => URL.createObjectURL(file))
@@ -1146,81 +1221,6 @@ function App() {
     return phong.image ? [phong.image] : []
   }
 
-  // MỞ CHI TIẾT PHÒNG
-  const moChiTiet = (phong) => {
-    setPhongChiTiet(phong)
-    setAnhHienTai(0)
-    setAnhLoi(false)
-    setViTriCham(null)
-  }
-
-  const dongChiTiet = () => {
-    setPhongChiTiet(null)
-    setAnhHienTai(0)
-    setAnhLoi(false)
-  }
-
-  // CHUYỂN ẢNH, TỰ QUAY VỀ ĐẦU DANH SÁCH
-  const chuyenAnh = (buoc) => {
-    const soAnh = layAnhPhong(phongChiTiet).length
-    if (soAnh < 2) return
-
-    setAnhHienTai((index) =>
-      (index + buoc + soAnh) % soAnh
-    )
-    setAnhLoi(false)
-  }
-
-  // VUỐT ẢNH TRÊN ĐIỆN THOẠI
-  const batDauVuot = (event) => {
-    setViTriCham(event.touches[0].clientX)
-  }
-
-  const ketThucVuot = (event) => {
-    if (viTriCham === null) return
-
-    const viTriKetThuc = event.changedTouches[0].clientX
-    const khoangCach = viTriCham - viTriKetThuc
-
-    if (Math.abs(khoangCach) > 45) {
-      chuyenAnh(khoangCach > 0 ? 1 : -1)
-    }
-
-    setViTriCham(null)
-  }
-
-  // PHÍM MŨI TÊN VÀ ESC
-  useEffect(() => {
-    if (!phongChiTiet) return
-
-    const xuLyPhim = (event) => {
-      if (event.key === 'Escape') {
-        dongChiTiet()
-      }
-
-      if (event.key === 'ArrowRight') {
-        const soAnh = layAnhPhong(phongChiTiet).length
-        if (soAnh > 1) {
-          setAnhHienTai((index) => (index + 1) % soAnh)
-          setAnhLoi(false)
-        }
-      }
-
-      if (event.key === 'ArrowLeft') {
-        const soAnh = layAnhPhong(phongChiTiet).length
-        if (soAnh > 1) {
-          setAnhHienTai((index) =>
-            (index - 1 + soAnh) % soAnh
-          )
-          setAnhLoi(false)
-        }
-      }
-    }
-
-    window.addEventListener('keydown', xuLyPhim)
-    return () => window.removeEventListener('keydown', xuLyPhim)
-  }, [phongChiTiet])
-
   // LỌC PHÒNG
   const danhSachPhong = phongTro
     .filter((phong) => {
@@ -1251,10 +1251,7 @@ function App() {
         (khoangDienTich === '30to50' && dienTich > 30 && dienTich <= 50) ||
         (khoangDienTich === 'over50' && dienTich > 50)
 
-      const khopLoai =
-        loaiPhong === 'all' || phong.type === loaiPhong
-
-      return khopTuKhoa && khopKhuVuc && khopGia && khopDienTich && khopLoai
+      return khopTuKhoa && khopKhuVuc && khopGia && khopDienTich
     })
     .sort((a, b) => {
       if (sapXep === 'low') return a.price - b.price
@@ -1284,9 +1281,10 @@ function App() {
 
   useEffect(() => {
     setTrangHienTai(1)
-  }, [tuKhoa, khuVuc, khoangGia, khoangDienTich, loaiPhong, sapXep])
+  }, [tuKhoa, khuVuc, khoangGia, khoangDienTich, sapXep])
 
   useEffect(() => {
+    if (chiTietId) return
     const controller = new AbortController()
     const timer = window.setTimeout(async () => {
       setDangTaiTrang(true)
@@ -1296,7 +1294,7 @@ function App() {
           page: String(trangHienTai), limit: String(SO_PHONG_MOI_TRANG),
           keyword: tuKhoa.trim(), district: khuVuc.trim(),
           price_range: khoangGia, area_range: khoangDienTich,
-          room_type: loaiPhong, sort: sapXep,
+          sort: sapXep,
         })
         const response = await fetch(`${API}/api/rooms/paged?${params}`, { signal: controller.signal })
         const result = await response.json()
@@ -1313,7 +1311,7 @@ function App() {
       }
     }, 200)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [trangHienTai, tuKhoa, khuVuc, khoangGia, khoangDienTich, loaiPhong, sapXep, phongTro])
+  }, [chiTietId, trangHienTai, tuKhoa, khuVuc, khoangGia, khoangDienTich, sapXep, phongTro])
 
   const chuyenTrang = (trangMoi) => {
     if (trangMoi < 1 || trangMoi > tongSoTrang || trangMoi === trangDangXem) return
@@ -1323,13 +1321,14 @@ function App() {
   }
 
   const phongTrenBanDo = (phongTrongVung || danhSachPhong).filter(coToaDoHopLe)
-  const dangLoc = Boolean(vungDaChot || tuKhoa.trim() || khuVuc.trim() || khoangGia !== 'all' || khoangDienTich !== 'all' || loaiPhong !== 'all')
+  const danhSachKhuVuc = useMemo(() => [...new Set(phongTro.map(phong => phong.district?.trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'vi')), [phongTro])
+  const dangLoc = Boolean(vungDaChot || tuKhoa.trim() || khuVuc.trim() || khoangGia !== 'all' || khoangDienTich !== 'all')
   const xoaBoLoc = () => {
     setTuKhoa('')
     setKhuVuc('')
     setKhoangGia('all')
     setKhoangDienTich('all')
-    setLoaiPhong('all')
     xoaVung()
   }
 
@@ -1404,9 +1403,34 @@ function App() {
   }
 
   const moForm = (loai) => {
+    dangNhapDeChat.current = false
     setLoaiForm(loai)
     setThongBao('')
     setShowLogin(true)
+  }
+
+  const dongFormDangNhap = () => {
+    dangNhapDeChat.current = false
+    setShowLogin(false)
+  }
+
+  const moChatHoTro = () => {
+    if (nguoiDung) {
+      setShowSupportChat(true)
+    } else {
+      moForm('login')
+      dangNhapDeChat.current = true
+      setThongBao('Vui lòng đăng nhập trước khi chat hỗ trợ.')
+    }
+  }
+
+  const moDangTin = () => {
+    if (nguoiDung) {
+      setShowPost(true)
+    } else {
+      moForm('login')
+      setThongBao('Vui lòng đăng nhập để đăng tin!')
+    }
   }
 
   // ĐĂNG NHẬP
@@ -1454,6 +1478,10 @@ function App() {
       setNguoiDung(user)
       setShowLogin(false)
       setShowAdmin(false)
+      if (dangNhapDeChat.current) {
+        setShowSupportChat(true)
+        dangNhapDeChat.current = false
+      }
       setUsernameEmail('')
       setPassword('')
       setThongBao('')
@@ -1602,6 +1630,7 @@ function App() {
       setPasswordForm({ old_password: '', new_password: '', confirm_password: '' })
       setShowProfile(false)
       setNguoiDung(null)
+      setShowSupportChat(false)
       setShowMyRooms(false)
       setMyRooms([])
       setEditingRoom(null)
@@ -1635,6 +1664,7 @@ function App() {
       }
 
       setNguoiDung(null)
+      setShowSupportChat(false)
       setShowProfile(false)
       setPasswordForm({ old_password: '', new_password: '', confirm_password: '' })
       setShowMyRooms(false)
@@ -1684,6 +1714,7 @@ function App() {
       district: room.district || '', price: String(room.price ?? ''),
       area: String(room.area ?? ''), description: room.description || '',
       latitude: room.latitude ?? '', longitude: room.longitude ?? '',
+      contact_name: room.contact_name ?? '', contact_phone: room.contact_phone ?? '',
     })
   }
 
@@ -1969,16 +2000,7 @@ function App() {
 
       thongBaoApp(data.message || 'Đăng tin thành công!')
 
-      setFormDangTin({
-        title: '',
-        address: '',
-        district: '',
-        price: '',
-        area: '',
-        description: '',
-        latitude: '',
-        longitude: '',
-      })
+      setFormDangTin(FORM_TIN_DANG_TRONG)
 
       setAnhDaChon([])
       setVideoDaChon(null)
@@ -1994,37 +2016,53 @@ function App() {
     }
   }
 
-  const anhChiTiet = layAnhPhong(phongChiTiet)
-
   return (
-    <div className="website">
+    <div className="website rental-home" id="trang-chu">
 
       {/* HEADER */}
       <header className="header">
         <div className="header-container">
-          <a className="logo" href="#">
-            <span className="logo-icon">T</span>
+          <a className="logo" href={`${trangDanhSach}#trang-chu`} aria-label="Tronhanh123, trang chủ">
+            <span className="logo-icon" aria-hidden="true">T</span>
             <span>
               Tronhanh<span className="logo-highlight">123</span>
             </span>
           </a>
 
-          <nav className="navigation">
-            <a className="active" href="#">Trang chủ</a>
-            <a href="#danh-sach">Tìm phòng trọ</a>
-            <a href="#danh-sach">Cho thuê phòng</a>
-            <a href="#tien-ich">Tiện ích</a>
-          </nav>
+          <div className="rental-search-controls">
+            <form className="rental-search" role="search" onSubmit={(event) => {
+              event.preventDefault()
+              if (chiTietId) window.location.assign(`/?q=${encodeURIComponent(tuKhoa.trim())}#danh-sach-phong`)
+              else document.getElementById('danh-sach-phong')?.scrollIntoView({ block: 'start' })
+            }}>
+              <span aria-hidden="true">⌕</span>
+              <input type="search" aria-label="Tìm theo tên phòng hoặc khu vực"
+                placeholder="Tìm phòng tại Hà Nội" value={tuKhoa} onChange={(event) => setTuKhoa(event.target.value)} />
+              <button type="submit">Tìm kiếm</button>
+            </form>
+            {chiTietId ? <a className="rental-filter-trigger" href="/#bo-loc">Bộ lọc</a> : (
+              <button type="button" className="rental-filter-trigger" aria-controls="bo-loc" aria-expanded={moBoLoc}
+                onClick={() => {
+                  setMoBoLoc(true)
+                  document.getElementById('bo-loc')?.scrollIntoView({ block: 'start' })
+                }}>
+                Bộ lọc
+              </button>
+            )}
+          </div>
 
           <div className="header-actions">
+            <button type="button" className="header-icon-button header-favorites-button" title="Tin đã lưu"
+              aria-label={daLuu.length > 0 ? `Tin đã lưu (${daLuu.length})` : 'Tin đã lưu'} onClick={moPhongYeuThich}>
+              <span className="header-heart" aria-hidden="true">♡</span>
+            </button>
             {nguoiDung ? (
               <>
-                <span className="user-name">
-                  Xin chào, {nguoiDung.full_name || nguoiDung.username}
-                </span>
-
+                <Suspense fallback={null}>
+                  <RoomNotifications key={nguoiDung.id} onPending={moQuanTri} onApproved={moTinCuaToi} />
+                </Suspense>
                 <button type="button" className="login-button" onClick={moHoSo}>
-                  Thông tin cá nhân
+                  Tài khoản
                 </button>
 
                 <button type="button" className="login-button" onClick={moTinCuaToi}>
@@ -2048,512 +2086,380 @@ function App() {
                 </button>
               </>
             ) : (
-              <button
-                className="login-button"
-                onClick={() => moForm('login')}
-              >
-                Đăng nhập
-              </button>
-            )}
-
-            <button
-              className="post-button"
-              onClick={() => {
-                if (!nguoiDung) {
-                  moForm('login')
-                  setThongBao('Vui lòng đăng nhập để đăng tin!')
-                } else {
-                  setShowPost(true)
-                }
-              }}
-            >
-              + Đăng tin
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* BANNER */}
-      <section className="hero-section">
-        <div className="hero-content">
-          <span className="hero-label">
-            NỀN TẢNG TÌM PHÒNG TRỌ
-          </span>
-
-          <h1>
-            Tìm phòng trọ phù hợp<br />
-            với cuộc sống của bạn
-          </h1>
-
-          <p>
-            Khám phá phòng trọ được cập nhật tại Hà Nội.
-          </p>
-
-          <div className="search-box">
-            <span className="search-icon">⌕</span>
-
-            <input
-              placeholder="Nhập tên phòng, quận hoặc khu vực..."
-              value={tuKhoa}
-              onChange={(event) => setTuKhoa(event.target.value)}
-            />
-
-            <button
-              onClick={() =>
-                document.getElementById('danh-sach')
-                  ?.scrollIntoView({ behavior: 'smooth' })
-              }
-            >
-              Tìm kiếm
-            </button>
-          </div>
-
-          <div className="hero-tags">
-            <span>Gợi ý:</span>
-            <button onClick={() => setTuKhoa('Mỹ Đình')}>
-              Mỹ Đình
-            </button>
-            <button onClick={() => setTuKhoa('Cầu Giấy')}>
-              Cầu Giấy
-            </button>
-            <button onClick={() => setTuKhoa('Bắc Từ Liêm')}>
-              Bắc Từ Liêm
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* DANH SÁCH PHÒNG */}
-      <main className="main-container" id="danh-sach">
-        <div className="breadcrumb">
-          Trang chủ <span>›</span> Phòng trọ Hà Nội
-        </div>
-
-        <div className="section-heading">
-          <div>
-            <h2>Phòng trọ nổi bật</h2>
-            <p>Khám phá những phòng trọ phù hợp với bạn</p>
-          </div>
-
-          <span className="result-count">
-              {dangTaiPhong ? "Đang tải..." : `${tongKetQua} / ${phongTro.length} phòng trọ`}
-          </span>
-        </div>
-
-        {/* BẢN ĐỒ WEBGIS: dùng cùng danh sách phòng đã lọc với các thẻ phòng. */}
-        <section id="ban-do" style={{ marginBottom: 24, border: '1px solid #e2e8f0', borderRadius: 14, overflow: 'hidden', background: '#fff' }}>
-          <div style={{ padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-            <div>
-              <h2 style={{ margin: '0 0 5px', fontSize: 21 }}>📍 Bản đồ tìm phòng trọ</h2>
-              <p style={{ margin: 0, color: '#64748b', fontSize: 14 }}>
-                {phongTrenBanDo.length} / {danhSachPhong.length} phòng có tọa độ trong kết quả tìm kiếm
-              </p>
-            </div>
-            <button type="button" style={styles.button} onClick={() => setShowMap((prev) => !prev)}>
-              {showMap ? 'Ẩn bản đồ' : 'Hiện bản đồ'}
-            </button>
-          </div>
-          {showMap && (
-            <>
-              <div style={{ padding: '0 20px 14px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <button type="button" style={{ ...styles.button, background: dangVeVung ? '#b45309' : '#2563eb' }}
-                  onClick={() => { setDangVeVung(true); setDinhDangVe([]); setVungDaChot(null); setTrangPolygon(1) }}>
-                  {dangVeVung ? 'Đang vẽ: bấm trên bản đồ' : '✏️ Vẽ vùng lọc phòng'}
-                </button>
-                {dangVeVung && <button type="button" style={{ ...styles.button, background: '#15803d' }}
-                  disabled={dinhDangVe.length < 3}
-                  onClick={() => { setVungDaChot([...dinhDangVe]); setDangVeVung(false); setTrangPolygon(1) }}>
-                  Hoàn tất vùng ({dinhDangVe.length} đỉnh)
-                </button>}
-                {(dangVeVung || vungDaChot) && <button type="button" style={{ ...styles.button, background: '#64748b' }} onClick={xoaVung}>Xóa vùng</button>}
-                <span role="status" style={{ fontSize: 13, color: loiPostGIS ? '#b91c1c' : '#475569' }}>
-                  {dangVeVung ? 'Nhấp ít nhất 3 điểm trên bản đồ, rồi chọn Hoàn tất vùng.' :
-                    vungDaChot ? (dangLocPostGIS ? 'Đang truy vấn PostGIS...' : loiPostGIS ? `Lỗi PostGIS: ${loiPostGIS}` : `PostGIS ST_Covers: ${tongKetQua} phòng trong đa giác.`) : 'Có thể khoanh vùng tìm phòng bằng đa giác.'}
-                </span>
-              </div>
-              <MapContainer center={HA_NOI} zoom={10} scrollWheelZoom={false}
-                style={{ height: 420, width: '100%', zIndex: 0 }}>
-                <TileLayer attribution={ESRI_ATTRIBUTION} url={ESRI_TILES} maxZoom={19} />
-                <VeVungTrenBanDo dangVe={dangVeVung} onThemDinh={themDinhVung} />
-                {dangVeVung && dinhDangVe.length >= 2 && <Polyline positions={dinhDangVe} pathOptions={{ color: '#f59e0b', weight: 3 }} />}
-                {dangVeVung && dinhDangVe.map((point, index) => <Marker key={`dinh-${index}`} position={point} icon={L.divIcon({ className: 'polygon-vertex', html: '<span style="display:block;width:12px;height:12px;border-radius:50%;background:#f59e0b;border:2px solid white"></span>', iconSize: [16, 16] })} />)}
-                {vungDaChot && <Polygon positions={vungDaChot} pathOptions={{ color: '#2563eb', fillColor: '#60a5fa', fillOpacity: 0.16, weight: 3 }} />}
-                {phongTrenBanDo.map((phong) => (
-                  <Marker key={phong.id} icon={GHIM}
-                    position={[Number(phong.latitude), Number(phong.longitude)]}>
-                    <Popup>
-                      <div style={{ minWidth: 180, maxWidth: 250, color: '#1f2937' }}>
-                        <strong>{phong.title}</strong>
-                        <p style={{ margin: '6px 0' }}>{phong.address}</p>
-                        <p style={{ margin: '6px 0', color: '#dc2626', fontWeight: 700 }}>{giaTrieu(phong.price)}</p>
-                        <button type="button" style={{ ...styles.button, padding: '7px 12px' }}
-                          onClick={() => moChiTiet(phong)}>Xem chi tiết</button>
-                      </div>
-                    </Popup>
-                  </Marker>
-                ))}
-              </MapContainer>
-              {phongTrenBanDo.length === 0 && (
-                <p style={{ margin: 0, padding: 14, color: '#92400e', background: '#fffbeb' }}>
-                  Chưa có phòng nào trong kết quả tìm kiếm được gắn tọa độ. Bản đồ vẫn hoạt động; các phòng cũ cần cập nhật vĩ độ và kinh độ để hiện điểm đánh dấu.
-                </p>
-              )}
-            </>
-          )}
-        </section>
-
-        {/* BƯỚC 74: THỐNG KÊ TỪ DỮ LIỆU TIN ĐĂNG ĐÃ DUYỆT */}
-        {showStats && (
-          <section id="thong-ke-phong" style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 14, padding: 22, marginBottom: 24 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-              <div>
-                <h2 style={{ margin: '0 0 6px' }}>📊 Thống kê phòng trọ Tronhanh123</h2>
-                <p style={{ margin: 0, color: '#64748b', fontSize: 13 }}>Chỉ tính các tin đã duyệt trên website; không đại diện toàn bộ thị trường Hà Nội.</p>
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" style={styles.button} onClick={taiThongKe} disabled={statsLoading}>↻ Cập nhật</button>
-                <button type="button" style={{ ...styles.button, background: '#64748b' }} onClick={() => setShowStats(false)}>Đóng</button>
-              </div>
-            </div>
-            {statsLoading && <p>Đang tải thống kê...</p>}
-            {statsError && <p role="alert" style={{ color: '#dc2626' }}>{statsError}</p>}
-            {stats && !statsLoading && !statsError && (
               <>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, margin: '20px 0' }}>
-                  {[
-                    ['Số phòng đã duyệt', stats.total_rooms.toLocaleString('vi-VN')],
-                    ['Giá thuê trung bình', tien(stats.average_price)],
-                    ['Diện tích trung bình', `${stats.average_area} m²`],
-                    ['Giá thấp nhất', tien(stats.min_price)],
-                    ['Giá cao nhất', tien(stats.max_price)],
-                  ].map(([label, value]) => (
-                    <div key={label} style={{ border: '1px solid #e2e8f0', background: '#f8fafc', padding: 15, borderRadius: 10 }}>
-                      <p style={{ margin: '0 0 8px', color: '#64748b', fontSize: 13 }}>{label}</p>
-                      <strong style={{ fontSize: 19, overflowWrap: 'anywhere' }}>{value}</strong>
-                    </div>
-                  ))}
-                </div>
-                {stats.total_rooms === 0 ? <p>Chưa có phòng đã duyệt để thống kê.</p> : (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: 26 }}>
-                    <div>
-                      <h3>Phân bố theo mức giá</h3>
-                      {stats.by_price.map((item) => (
-                        <div key={item.label} style={{ marginBottom: 15 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14, marginBottom: 5 }}>
-                            <span>{item.label}</span><strong>{item.count} phòng</strong>
-                          </div>
-                          <div style={{ background: '#e2e8f0', borderRadius: 20, height: 13, overflow: 'hidden' }}>
-                            <div style={{ width: `${100 * item.count / stats.total_rooms}%`, background: '#2563eb', height: '100%', borderRadius: 20 }} />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    <div>
-                      <h3>Số phòng theo khu vực (tối đa 12)</h3>
-                      {stats.by_district.map((item) => (
-                        <div key={item.district} style={{ marginBottom: 15 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14, marginBottom: 5 }}>
-                            <span>{item.district}</span><strong>{item.count} phòng</strong>
-                          </div>
-                          <div style={{ background: '#e2e8f0', borderRadius: 20, height: 13, overflow: 'hidden' }}>
-                            <div style={{ width: `${100 * item.count / stats.total_rooms}%`, background: '#16a34a', height: '100%', borderRadius: 20 }} />
-                          </div>
-                          <small style={{ color: '#64748b' }}>Giá TB: {tien(item.average_price)}</small>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                <button type="button" className="login-button" onClick={() => moForm('register')}>Đăng ký</button>
+                <button type="button" className="login-button" onClick={() => moForm('login')}>Đăng nhập</button>
               </>
             )}
-          </section>
-        )}
 
-        {/* BUOC_92_AI_DU_DOAN_GIA */}
-        
+            <button type="button" className="post-button" onClick={moDangTin}>+ Đăng tin</button>
+          </div>
+        </div>
+        <nav className="navigation rental-navigation" aria-label="Điều hướng chính">
+          <a className="active" href={`${trangDanhSach}#danh-sach`}>Phòng trọ Hà Nội</a>
+          <a href={`${trangDanhSach}#ban-do`} onClick={() => { if (!chiTietId) setShowMap(true) }}>Bản đồ</a>
+          <button type="button" onClick={moDangTin}>Cho thuê phòng</button>
+        </nav>
+      </header>
 
-        <div className="content-layout">
+      <div className="rental-shell">
+        {chiTietId ? (
+          <Suspense fallback={<main className="rental-directory" role="status">Đang mở trang chi tiết…</main>}>
+            <RoomDetailPage api={API} roomId={chiTietId} mediaUrl={mediaUrl} getImages={layAnhPhong} formatPrice={giaTrieu}
+              saved={daLuu.includes(Number(chiTietId))} saving={dangXuLyYeuThich.includes(Number(chiTietId))}
+              onSave={() => toggleLuu(Number(chiTietId))}
+              renderAnalysis={room => <><CanhBaoGiaAI roomId={room.id} /><TienIchGIS phong={room} /></>} />
+          </Suspense>
+        ) : (
+        <main className="rental-directory" id="danh-sach">
+          <header className="rental-intro">
+            <p className="rental-breadcrumb"><a href="#trang-chu">Trang chủ</a><span aria-hidden="true">/</span>Hà Nội</p>
+            <h1>Phòng trọ cho thuê tại Hà Nội</h1>
+            <p>Chọn khu vực, khoảng giá và diện tích để tìm phòng phù hợp.</p>
+          </header>
 
-          {/* BỘ LỌC */}
-          <aside className="filter-sidebar">
-            <h3>Bộ lọc tìm kiếm</h3>
-
-            <div className="filter-group">
-              <label>Quận / huyện hoặc khu vực</label>
-              <input
-                placeholder="Nhập khu vực..."
-                value={khuVuc}
-                onChange={(event) =>
-                  setKhuVuc(event.target.value)
-                }
-              />
-            </div>
-
-            <div className="filter-group">
-              <label>Mức giá thuê</label>
-              <select
-                value={khoangGia}
-                onChange={(event) =>
-                  setKhoangGia(event.target.value)
-                }
-              >
-                <option value="all">Tất cả mức giá</option>
-                <option value="under3">Dưới 3 triệu</option>
-                <option value="3to5">3 - 5 triệu</option>
-                <option value="over5">Trên 5 triệu</option>
-              </select>
-            </div>
-
-            <div className="filter-group">
-              <label>Diện tích phòng</label>
-              <select
-                value={khoangDienTich}
-                onChange={(event) => setKhoangDienTich(event.target.value)}
-              >
-                <option value="all">Tất cả diện tích</option>
-                <option value="under20">Dưới 20 m²</option>
-                <option value="20to30">20–30 m²</option>
-                <option value="30to50">Trên 30–50 m²</option>
-                <option value="over50">Trên 50 m²</option>
-              </select>
-            </div>
-
-            <div className="filter-group">
-              <label>Loại phòng</label>
-              <select
-                value={loaiPhong}
-                onChange={(event) =>
-                  setLoaiPhong(event.target.value)
-                }
-              >
-                <option value="all">Tất cả loại phòng</option>
-                <option value="Phòng trọ">Phòng trọ</option>
-                <option value="Căn hộ mini">Căn hộ mini</option>
-                <option value="Có nội thất">Có nội thất</option>
-              </select>
-            </div>
-
-            <button
-              className="clear-filter"
-              onClick={xoaBoLoc}
-            >
-              Xóa bộ lọc
-            </button>
-
-            <div className="saved-box" onClick={moPhongYeuThich} role="button" tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter') moPhongYeuThich() }} style={{ cursor: 'pointer' }}>
-              <span>♡</span>
-              <div>
-                <strong>Phòng đã lưu</strong>
-                <p>{daLuu.length} phòng trọ yêu thích</p>
+          <aside className="directory-sidebar">
+            <details className="directory-panel" id="bo-loc" open={moBoLoc} onToggle={(event) => setMoBoLoc(event.currentTarget.open)}>
+              <summary>Bộ lọc tìm kiếm</summary>
+              <div className="directory-filter-body">
+                <div className="filter-group">
+                  <label htmlFor="loc-khu-vuc">Quận/huyện hoặc khu vực</label>
+                  <input id="loc-khu-vuc" placeholder="Ví dụ Cầu Giấy" value={khuVuc}
+                    onChange={(event) => setKhuVuc(event.target.value)} />
+                </div>
+                <fieldset className="directory-filter-group">
+                  <legend>Giá thuê mỗi tháng</legend>
+                  <div className="directory-filter-options">
+                    {MUC_GIA.map(([id, nhan]) => (
+                      <button key={id} type="button" aria-pressed={khoangGia === id} onClick={() => setKhoangGia(id)}>{nhan}</button>
+                    ))}
+                  </div>
+                </fieldset>
+                <fieldset className="directory-filter-group">
+                  <legend>Diện tích</legend>
+                  <div className="directory-filter-options">
+                    {MUC_DIEN_TICH.map(([id, nhan]) => (
+                      <button key={id} type="button" aria-pressed={khoangDienTich === id} onClick={() => setKhoangDienTich(id)}>{nhan}</button>
+                    ))}
+                  </div>
+                </fieldset>
+                <button className="clear-filter" type="button" onClick={xoaBoLoc}>Xóa bộ lọc</button>
               </div>
-            </div>
+            </details>
+
+            <section className="directory-panel directory-tools" id="tien-ich" aria-labelledby="tieu-de-tien-ich">
+              <h2 id="tieu-de-tien-ich">Tiện ích tìm phòng</h2>
+              <a href="#ban-do" onClick={() => setShowMap(true)}>Bản đồ tìm phòng <span aria-hidden="true">↗</span></a>
+              <button type="button" onClick={moThongKe}>Thống kê phòng trọ <span aria-hidden="true">↗</span></button>
+              <button type="button" onClick={moPhongYeuThich}>Phòng đã lưu ({daLuu.length}) <span aria-hidden="true">↗</span></button>
+              <details id="du-doan-gia">
+                <summary>Giá thuê tham khảo</summary>
+                <p>Mở chi tiết một tin để xem giá dự đoán theo diện tích và vị trí. <a href="#danh-sach-phong">Xem danh sách phòng</a></p>
+              </details>
+            </section>
           </aside>
 
-          {/* THẺ PHÒNG TRỌ */}
-          <section className="room-section" id="danh-sach-phong">
-            <div className="room-toolbar">
-              <span>Danh sách phòng trọ</span>
-
-              <select
-                value={sapXep}
-                onChange={(event) =>
-                  setSapXep(event.target.value)
-                }
-              >
-                <option value="new">Mới đăng nhất</option>
-                <option value="old">Cũ nhất</option>
-                <option value="low">Giá thấp đến cao</option>
-                <option value="high">Giá cao đến thấp</option>
-                <option value="area_small">Diện tích nhỏ đến lớn</option>
-                <option value="area_large">Diện tích lớn đến nhỏ</option>
-              </select>
-            </div>
-
-            {loiTaiPhong && (
-              <p style={{ color: '#dc3545' }}>
-                {loiTaiPhong}
-              </p>
+          <div className="directory-content">
+            {danhSachKhuVuc.length > 0 && (
+              <section className="directory-panel district-picker" aria-labelledby="tieu-de-khu-vuc">
+                <h2 id="tieu-de-khu-vuc">Tìm theo quận, huyện</h2>
+                <div className="district-options">
+                  <button type="button" aria-pressed={!khuVuc.trim()} onClick={() => setKhuVuc('')}>Tất cả khu vực</button>
+                  {danhSachKhuVuc.map(khu => (
+                    <button key={khu} type="button" aria-pressed={khuVuc === khu} onClick={() => setKhuVuc(khu)}>{khu}</button>
+                  ))}
+                </div>
+              </section>
             )}
 
-            {dangTaiPhong && (
-              <p>Đang tải danh sách phòng trọ...</p>
-            )}
-
-            {!dangTaiPhong && !loiTaiPhong && !dangTaiTrang && !loiTaiTrang && (
-              <p role="status" style={{ margin: '8px 0 16px', color: '#475569', fontSize: 14 }}>
-                {dangLoc
-                  ? `Tìm thấy ${tongKetQua} phòng phù hợp với các điều kiện đã chọn.`
-                  : `Hiện có ${tongKetQua} phòng trọ.`}
-              </p>
-            )}
-            {loiTaiTrang && <p role="alert" style={{ color: "#dc2626" }}>{loiTaiTrang}</p>}
-            {dangTaiTrang && <p>Đang tải trang phòng trọ...</p>}
-            <div className="room-grid">
-              {!dangTaiTrang && !loiTaiTrang && phongTrangHienTai.length > 0 ? (
-                phongTrangHienTai.map((phong) => {
-                  const danhSachAnh = layAnhPhong(phong)
-                  const anhDau = danhSachAnh[0]
-                  const anhBiLoi = anhLoiCard.includes(phong.id)
-
-                  return (
-                    <article
-                      className="room-card"
-                      key={phong.id}
-                    >
-                      <div
-                        className="room-image"
-                        onClick={() => moChiTiet(phong)}
-                        style={{ cursor: 'pointer' }}
-                      >
-                        {anhDau && !anhBiLoi ? (
-                          <img
-                            src={mediaUrl(anhDau)}
-                            alt={phong.title}
-                            style={{
-                              width: '100%',
-                              height: '100%',
-                              objectFit: 'cover',
-                            }}
-                            onError={() =>
-                              setAnhLoiCard((prev) =>
-                                prev.includes(phong.id)
-                                  ? prev
-                                  : [...prev, phong.id]
-                              )
-                            }
-                          />
-                        ) : (
-                          <span>🏠</span>
-                        )}
-
-                        <span className="image-label">
-                          Phòng nổi bật
-                        </span>
-
-                        <button
-                          className={`favorite-button ${
-                            daLuu.includes(phong.id) ? 'saved' : ''
-                          }`}
-                          type="button"
-                          aria-label={daLuu.includes(phong.id) ? 'Bỏ lưu phòng' : 'Lưu phòng'}
-                          disabled={dangXuLyYeuThich.includes(phong.id)}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            toggleLuu(phong.id)
-                          }}
-                        >
-                          {daLuu.includes(phong.id) ? '♥' : '♡'}
-                        </button>
-                      </div>
-
-                      <div className="room-info">
-                        <span className="room-type">
-                          {phong.type}
-                        </span>
-
-                        <h3>{phong.title}</h3>
-
-                        <p className="room-address">
-                          📍 {phong.address}
-                        </p>
-
-                        <div className="room-details">
-                          <strong>{giaTrieu(phong.price)}</strong>
-                          <span>{phong.area} m²</span>
-                        </div>
-
-                        <div className="room-footer">
-                          <span>{phong.date}</span>
-
-                          <button
-                            onClick={() => moChiTiet(phong)}
-                          >
-                            Xem chi tiết →
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  )
-                })
-              ) : (
-                !dangTaiPhong && !dangTaiTrang && !loiTaiTrang && (
-                  <div className="no-result">
-                    <strong>Không tìm thấy phòng trọ phù hợp.</strong>
-                    <p style={{ margin: '10px 0' }}>Hãy thử thay đổi từ khóa, khu vực, mức giá hoặc diện tích.</p>
-                    {dangLoc && <button type="button" style={styles.button} onClick={xoaBoLoc}>Xóa tất cả bộ lọc</button>}
+            {/* BẢN ĐỒ WEBGIS: dùng cùng danh sách phòng đã lọc với các thẻ phòng. */}
+            <section className="directory-panel directory-map" id="ban-do" data-drawing={dangVeVung || undefined}>
+              <div style={{ padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                <div>
+                  <h2 style={{ margin: '0 0 5px', fontSize: 21 }}>📍 Bản đồ tìm phòng trọ</h2>
+                  <p style={{ margin: 0, color: '#64748b', fontSize: 14 }}>
+                    {phongTrenBanDo.length} / {danhSachPhong.length} phòng có tọa độ trong kết quả tìm kiếm
+                  </p>
+                </div>
+                <button type="button" className="rental-map-toggle" aria-expanded={showMap} onClick={() => setShowMap((prev) => !prev)}>
+                  {showMap ? 'Ẩn bản đồ' : 'Hiện bản đồ'}
+                </button>
+              </div>
+              {showMap && (
+                <>
+                  <div style={{ padding: '0 20px 14px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <button type="button" style={{ ...styles.button, background: dangVeVung ? '#b45309' : '#2563eb' }}
+                      onClick={() => { setDangVeVung(true); setDinhDangVe([]); setVungDaChot(null); setTrangPolygon(1) }}>
+                      {dangVeVung ? 'Đang vẽ: bấm trên bản đồ' : '✏️ Vẽ vùng lọc phòng'}
+                    </button>
+                    {dangVeVung && <button type="button" style={{ ...styles.button, background: '#15803d' }}
+                      disabled={dinhDangVe.length < 3}
+                      onClick={() => { setVungDaChot([...dinhDangVe]); setDangVeVung(false); setTrangPolygon(1) }}>
+                      Hoàn tất vùng ({dinhDangVe.length} đỉnh)
+                    </button>}
+                    {(dangVeVung || vungDaChot) && <button type="button" style={{ ...styles.button, background: '#64748b' }} onClick={xoaVung}>Xóa vùng</button>}
+                    <span role="status" style={{ fontSize: 13, color: loiPostGIS ? '#b91c1c' : '#475569' }}>
+                      {dangVeVung ? 'Nhấp ít nhất 3 điểm trên bản đồ, rồi chọn Hoàn tất vùng.' :
+                        vungDaChot ? (dangLocPostGIS ? 'Đang truy vấn PostGIS...' : loiPostGIS ? `Lỗi PostGIS: ${loiPostGIS}` : `PostGIS ST_Covers: ${tongKetQua} phòng trong đa giác.`) : 'Chọn ghim để xem phòng hoặc chọn cụm số để phóng to.'}
+                    </span>
                   </div>
-                )
+                  <MapContainer center={HA_NOI} zoom={10} scrollWheelZoom={false}
+                    style={{ height: 420, width: '100%', zIndex: 0 }}>
+                    <TileLayer attribution={ESRI_ATTRIBUTION} url={ESRI_TILES} maxZoom={19} />
+                    <VeVungTrenBanDo dangVe={dangVeVung} onThemDinh={themDinhVung} />
+                    {dangVeVung && dinhDangVe.length >= 2 && <Polyline positions={dinhDangVe} pathOptions={{ color: '#f59e0b', weight: 3 }} />}
+                    {dangVeVung && dinhDangVe.map((point, index) => <Marker key={`dinh-${index}`} position={point} icon={L.divIcon({ className: 'polygon-vertex', html: '<span style="display:block;width:12px;height:12px;border-radius:50%;background:#f59e0b;border:2px solid white"></span>', iconSize: [16, 16] })} />)}
+                    {vungDaChot && <Polygon positions={vungDaChot} pathOptions={{ color: '#2563eb', fillColor: '#60a5fa', fillOpacity: 0.16, weight: 3 }} />}
+                    <Suspense fallback={null}>
+                      <CumGhimPhong>
+                        {phongTrenBanDo.map((phong) => (
+                          <GhimPhongTro key={phong.id} phong={phong} />
+                        ))}
+                      </CumGhimPhong>
+                    </Suspense>
+                  </MapContainer>
+                  {phongTrenBanDo.length === 0 && (
+                    <p style={{ margin: 0, padding: 14, color: '#92400e', background: '#fffbeb' }}>
+                      Chưa có phòng nào trong kết quả tìm kiếm được gắn tọa độ. Bản đồ vẫn hoạt động; các phòng cũ cần cập nhật vĩ độ và kinh độ để hiện điểm đánh dấu.
+                    </p>
+                  )}
+                </>
               )}
-            </div>
-
-            {!dangTaiPhong && !dangTaiTrang && !loiTaiPhong && !loiTaiTrang && tongKetQua > 0 && (
-              <nav aria-label="Phân trang phòng trọ" style={{ marginTop: 24, padding: '20px 12px', borderTop: '1px solid #e2e8f0', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, clear: 'both' }}>
-                <p style={{ margin: 0, color: '#64748b', fontSize: 14 }}>
-                  Hiển thị {(trangDangXem - 1) * SO_PHONG_MOI_TRANG + 1}–{Math.min(trangDangXem * SO_PHONG_MOI_TRANG, tongKetQua)} / {tongKetQua} phòng · Trang {trangDangXem}/{tongSoTrang}
-                </p>
-                {tongSoTrang > 1 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
-                    <button type="button" disabled={trangDangXem === 1} onClick={() => chuyenTrang(trangDangXem - 1)}
-                      style={{ ...styles.button, background: trangDangXem === 1 ? '#94a3b8' : '#2563eb', opacity: trangDangXem === 1 ? 0.65 : 1 }}>
-                      ← Trang trước
-                    </button>
-                    {Array.from(
-                      {
-                        length: Math.min(
-                          5,
-                          tongSoTrang -
-                          Math.floor((trangDangXem - 1) / 5) * 5
-                        )
-                      },
-                      (_, i) =>
-                        Math.floor((trangDangXem - 1) / 5) * 5 + i + 1
-                    ).map((trang) => (
-                      <button key={trang} type="button" aria-label={`Trang ${trang}`} aria-current={trang === trangDangXem ? 'page' : undefined}
-                        onClick={() => chuyenTrang(trang)}
-                        style={{ ...styles.button, minWidth: 40, background: trang === trangDangXem ? '#1d4ed8' : '#e2e8f0', color: trang === trangDangXem ? '#fff' : '#334155' }}>
-                        {trang}
-                      </button>
-                    ))}
-                    <button type="button" disabled={trangDangXem === tongSoTrang} onClick={() => chuyenTrang(trangDangXem + 1)}
-                      style={{ ...styles.button, background: trangDangXem === tongSoTrang ? '#94a3b8' : '#2563eb', opacity: trangDangXem === tongSoTrang ? 0.65 : 1 }}>
-                      Trang sau →
-                    </button>
-                  </div>
-                )}
-              </nav>
-            )}
-          </section>
-
-          {/* TIỆN ÍCH */}
-          <aside className="right-sidebar">
-            <div className="side-box">
-              <h3>Tiện ích Tronhanh123</h3>
-              <a href="#ban-do" onClick={() => setShowMap(true)}>📍 Bản đồ tìm phòng</a>
-              <a href="#du-doan-gia">💰 Dự đoán giá thuê</a>
-              <button type="button" onClick={moThongKe} style={{ display: 'block', width: '100%', textAlign: 'left', border: 0, background: 'transparent', padding: '10px 0', cursor: 'pointer', font: 'inherit', color: 'inherit' }}>📊 Thống kê phòng trọ</button>
-              <button type="button" onClick={moPhongYeuThich} style={{ display: 'block', width: '100%', textAlign: 'left', border: 0, background: 'transparent', padding: '10px 0', cursor: 'pointer', font: 'inherit', color: 'inherit' }}>♡ Phòng trọ đã lưu ({daLuu.length})</button>
-            </div>
-
-            <section className="side-box prediction-box" id="du-doan-gia">
-              <h3>Định giá thông minh</h3>
-              <p>Chọn một tin đăng và mở chi tiết để xem giá thuê tham khảo theo diện tích và vị trí.</p>
             </section>
 
-            <div
-              className="side-box support-box"
-              id="tien-ich"
-            >
-              <div className="support-icon">?</div>
-              <h3>Bạn cần hỗ trợ?</h3>
-              <p>
-                Tronhanh123 đồng hành cùng bạn trong hành
-                trình tìm phòng.
-              </p>
-              <button>Liên hệ hỗ trợ</button>
-            </div>
-          </aside>
-        </div>
-      </main>
+            {/* BƯỚC 74: THỐNG KÊ TỪ DỮ LIỆU TIN ĐĂNG ĐÃ DUYỆT */}
+            {showStats && (
+              <section id="thong-ke-phong" style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 14, padding: 22, marginBottom: 24 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <h2 style={{ margin: '0 0 6px' }}>📊 Thống kê phòng trọ Tronhanh123</h2>
+                    <p style={{ margin: 0, color: '#64748b', fontSize: 13 }}>Chỉ tính các tin đã duyệt trên website; không đại diện toàn bộ thị trường Hà Nội.</p>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" style={styles.button} onClick={taiThongKe} disabled={statsLoading}>↻ Cập nhật</button>
+                    <button type="button" style={{ ...styles.button, background: '#64748b' }} onClick={() => setShowStats(false)}>Đóng</button>
+                  </div>
+                </div>
+                {statsLoading && <p>Đang tải thống kê...</p>}
+                {statsError && <p role="alert" style={{ color: '#dc2626' }}>{statsError}</p>}
+                {stats && !statsLoading && !statsError && (
+                  <>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, margin: '20px 0' }}>
+                      {[
+                        ['Số phòng đã duyệt', stats.total_rooms.toLocaleString('vi-VN')],
+                        ['Giá thuê trung bình', tien(stats.average_price)],
+                        ['Diện tích trung bình', `${stats.average_area} m²`],
+                        ['Giá thấp nhất', tien(stats.min_price)],
+                        ['Giá cao nhất', tien(stats.max_price)],
+                      ].map(([label, value]) => (
+                        <div key={label} style={{ border: '1px solid #e2e8f0', background: '#f8fafc', padding: 15, borderRadius: 10 }}>
+                          <p style={{ margin: '0 0 8px', color: '#64748b', fontSize: 13 }}>{label}</p>
+                          <strong style={{ fontSize: 19, overflowWrap: 'anywhere' }}>{value}</strong>
+                        </div>
+                      ))}
+                    </div>
+                    {stats.total_rooms === 0 ? <p>Chưa có phòng đã duyệt để thống kê.</p> : (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: 26 }}>
+                        <div>
+                          <h3>Phân bố theo mức giá</h3>
+                          {stats.by_price.map((item) => (
+                            <div key={item.label} style={{ marginBottom: 15 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14, marginBottom: 5 }}>
+                                <span>{item.label}</span><strong>{item.count} phòng</strong>
+                              </div>
+                              <div style={{ background: '#e2e8f0', borderRadius: 20, height: 13, overflow: 'hidden' }}>
+                                <div style={{ width: `${100 * item.count / stats.total_rooms}%`, background: '#2563eb', height: '100%', borderRadius: 20 }} />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div>
+                          <h3>Số phòng theo khu vực (tối đa 12)</h3>
+                          {stats.by_district.map((item) => (
+                            <div key={item.district} style={{ marginBottom: 15 }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14, marginBottom: 5 }}>
+                                <span>{item.district}</span><strong>{item.count} phòng</strong>
+                              </div>
+                              <div style={{ background: '#e2e8f0', borderRadius: 20, height: 13, overflow: 'hidden' }}>
+                                <div style={{ width: `${100 * item.count / stats.total_rooms}%`, background: '#16a34a', height: '100%', borderRadius: 20 }} />
+                              </div>
+                              <small style={{ color: '#64748b' }}>Giá TB: {tien(item.average_price)}</small>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* THẺ PHÒNG TRỌ */}
+            <section className="room-section" id="danh-sach-phong" aria-labelledby="tieu-de-danh-sach">
+              <div className="room-toolbar">
+                <h2 id="tieu-de-danh-sach">Danh sách phòng trọ</h2>
+
+                <select
+                  aria-label="Sắp xếp phòng trọ"
+                  value={sapXep}
+                  onChange={(event) =>
+                    setSapXep(event.target.value)
+                  }
+                >
+                  <option value="new">Mới đăng nhất</option>
+                  <option value="old">Cũ nhất</option>
+                  <option value="low">Giá thấp đến cao</option>
+                  <option value="high">Giá cao đến thấp</option>
+                  <option value="area_small">Diện tích nhỏ đến lớn</option>
+                  <option value="area_large">Diện tích lớn đến nhỏ</option>
+                </select>
+              </div>
+
+              {loiTaiPhong && (
+                <p style={{ color: '#dc3545' }}>
+                  {loiTaiPhong}
+                </p>
+              )}
+
+              {dangTaiPhong && (
+                <p>Đang tải danh sách phòng trọ...</p>
+              )}
+
+              {!dangTaiPhong && !loiTaiPhong && !dangTaiTrang && !loiTaiTrang && (
+                <p role="status" style={{ margin: '8px 0 16px', color: '#475569', fontSize: 14 }}>
+                  {dangLoc
+                    ? `${DINH_DANG_SO.format(tongKetQua)} phòng phù hợp với bộ lọc`
+                    : `${DINH_DANG_SO.format(tongKetQua)} tin trong danh sách`}
+                </p>
+              )}
+              {loiTaiTrang && <p role="alert" style={{ color: "#dc2626" }}>{loiTaiTrang}</p>}
+              {dangTaiTrang && <p>Đang tải trang phòng trọ...</p>}
+              <div className="room-grid">
+                {!dangTaiTrang && !loiTaiTrang && phongTrangHienTai.length > 0 ? (
+                  phongTrangHienTai.map((phong) => {
+                    const danhSachAnh = layAnhPhong(phong)
+                    const anhDau = danhSachAnh[0]
+                    const anhBiLoi = anhLoiCard.includes(phong.id)
+
+                    return (
+                      <article
+                        className="room-card"
+                        key={phong.id}
+                      >
+                        <div className="room-image">
+                          <a className="room-image-trigger" href={duongDanPhong(phong.id)} aria-label={`Xem phòng ${phong.title}`}>
+                            <img
+                              src={anhDau && !anhBiLoi ? mediaUrl(anhDau) : '/quang-cao-tim-phong.webp'}
+                              alt=""
+                              loading="lazy"
+                              onError={() =>
+                                setAnhLoiCard((prev) =>
+                                  prev.includes(phong.id)
+                                    ? prev
+                                    : [...prev, phong.id]
+                                )
+                              }
+                            />
+                            {(!anhDau || anhBiLoi) && <span className="image-label">Ảnh minh họa</span>}
+                          </a>
+
+                          <button
+                            className={`favorite-button ${
+                              daLuu.includes(phong.id) ? 'saved' : ''
+                            }`}
+                            type="button"
+                            aria-label={daLuu.includes(phong.id) ? 'Bỏ lưu phòng' : 'Lưu phòng'}
+                            disabled={dangXuLyYeuThich.includes(phong.id)}
+                            onClick={() => toggleLuu(phong.id)}
+                          >
+                            {daLuu.includes(phong.id) ? '♥' : '♡'}
+                          </button>
+                        </div>
+
+                        <div className="room-info">
+                          <h3><a className="room-title-action" href={duongDanPhong(phong.id)}>{phong.title}</a></h3>
+                          <div className="room-details">
+                            <strong>{giaTrieu(phong.price)}</strong>
+                            <span>{phong.area} m²</span>
+                          </div>
+                          <p className="room-address">{phong.address}</p>
+                          {phong.description && <p className="room-description">{phong.description}</p>}
+
+                          <div className="room-footer">
+                            <span>{phong.date}</span>
+
+                            <a href={duongDanPhong(phong.id)}>
+                              Xem chi tiết →
+                            </a>
+                          </div>
+                        </div>
+                      </article>
+                    )
+                  })
+                ) : (
+                  !dangTaiPhong && !dangTaiTrang && !loiTaiTrang && (
+                    <div className="no-result">
+                      <strong>Không tìm thấy phòng trọ phù hợp.</strong>
+                      <p style={{ margin: '10px 0' }}>Hãy thử thay đổi từ khóa, khu vực, mức giá hoặc diện tích.</p>
+                      {dangLoc && <button type="button" style={styles.button} onClick={xoaBoLoc}>Xóa tất cả bộ lọc</button>}
+                    </div>
+                  )
+                )}
+              </div>
+
+              {!dangTaiPhong && !dangTaiTrang && !loiTaiPhong && !loiTaiTrang && tongKetQua > 0 && (
+                <nav aria-label="Phân trang phòng trọ" style={{ marginTop: 24, padding: '20px 12px', borderTop: '1px solid #e2e8f0', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, clear: 'both' }}>
+                  <p style={{ margin: 0, color: '#64748b', fontSize: 14 }}>
+                    Hiển thị {(trangDangXem - 1) * SO_PHONG_MOI_TRANG + 1}–{Math.min(trangDangXem * SO_PHONG_MOI_TRANG, tongKetQua)} / {tongKetQua} phòng · Trang {trangDangXem}/{tongSoTrang}
+                  </p>
+                  {tongSoTrang > 1 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
+                      <button type="button" disabled={trangDangXem === 1} onClick={() => chuyenTrang(trangDangXem - 1)}
+                        style={{ ...styles.button, background: trangDangXem === 1 ? '#94a3b8' : '#2563eb', opacity: trangDangXem === 1 ? 0.65 : 1 }}>
+                        ← Trang trước
+                      </button>
+                      {Array.from(
+                        {
+                          length: Math.min(
+                            5,
+                            tongSoTrang -
+                            Math.floor((trangDangXem - 1) / 5) * 5
+                          )
+                        },
+                        (_, i) =>
+                          Math.floor((trangDangXem - 1) / 5) * 5 + i + 1
+                      ).map((trang) => (
+                        <button key={trang} type="button" aria-label={`Trang ${trang}`} aria-current={trang === trangDangXem ? 'page' : undefined}
+                          onClick={() => chuyenTrang(trang)}
+                          style={{ ...styles.button, minWidth: 40, background: trang === trangDangXem ? '#1d4ed8' : '#e2e8f0', color: trang === trangDangXem ? '#fff' : '#334155' }}>
+                          {trang}
+                        </button>
+                      ))}
+                      <button type="button" disabled={trangDangXem === tongSoTrang} onClick={() => chuyenTrang(trangDangXem + 1)}
+                        style={{ ...styles.button, background: trangDangXem === tongSoTrang ? '#94a3b8' : '#2563eb', opacity: trangDangXem === tongSoTrang ? 0.65 : 1 }}>
+                        Trang sau →
+                      </button>
+                    </div>
+                  )}
+                </nav>
+              )}
+            </section>
+
+          </div>
+        </main>
+        )}
+        <QuangCaoPhong viTri="left" anh="/quang-cao-tim-phong.webp" tieuDe="Phòng dưới 3 triệu" hanhDong="Xem phòng"
+          onClick={() => {
+            if (chiTietId) {
+              window.location.assign('/?gia=under3#danh-sach-phong')
+              return
+            }
+            xoaBoLoc()
+            setKhoangGia('under3')
+            document.getElementById('danh-sach-phong')?.scrollIntoView({ block: 'start' })
+          }} />
+        <QuangCaoPhong viTri="right" anh="/quang-cao-dang-tin.webp" tieuDe="Có phòng cho thuê?" hanhDong="Đăng tin" onClick={moDangTin} />
+      </div>
 
       {/* FOOTER */}
       <footer className="footer">
@@ -2568,313 +2474,6 @@ function App() {
           <p>© 2026 Tronhanh123. All rights reserved.</p>
         </div>
       </footer>
-
-      {/* ======================================= */}
-      {/* CỬA SỔ XEM CHI TIẾT PHÒNG TRỌ */}
-      {/* ======================================= */}
-      {phongChiTiet && (
-        <div
-          style={styles.overlay}
-          onClick={dongChiTiet}
-        >
-          <div
-            style={styles.modal}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <button
-              style={styles.close}
-              onClick={dongChiTiet}
-              aria-label="Đóng chi tiết"
-            >
-              ×
-            </button>
-
-            <h2 style={{ paddingRight: 40, marginBottom: 16 }}>
-              {phongChiTiet.title}
-            </h2>
-
-            {/* KHUNG ẢNH LỚN */}
-            <div
-              onTouchStart={batDauVuot}
-              onTouchEnd={ketThucVuot}
-              style={{
-                position: 'relative',
-                background: '#111827',
-                borderRadius: 12,
-                overflow: 'hidden',
-                height: 'min(52vw, 430px)',
-                minHeight: 230,
-                display: 'flex',
-                justifyContent: 'center',
-                alignItems: 'center',
-                touchAction: 'pan-y',
-              }}
-            >
-              {anhChiTiet.length > 0 && !anhLoi ? (
-                <img
-                  key={`${phongChiTiet.id}-${anhHienTai}`}
-                  src={mediaUrl(anhChiTiet[anhHienTai])}
-                  alt={`Ảnh phòng trọ ${anhHienTai + 1}`}
-                  onError={() => setAnhLoi(true)}
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'contain',
-                    userSelect: 'none',
-                  }}
-                  draggable={false}
-                />
-              ) : (
-                <div
-                  style={{
-                    color: 'white',
-                    textAlign: 'center',
-                    padding: 20,
-                  }}
-                >
-                  <div style={{ fontSize: 65 }}>🏠</div>
-                  <p>
-                    {anhChiTiet.length === 0
-                      ? 'Phòng này chưa có ảnh'
-                      : 'Không tải được ảnh phòng trọ'}
-                  </p>
-                </div>
-              )}
-
-              {/* NÚT LÙI */}
-              {anhChiTiet.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => chuyenAnh(-1)}
-                  aria-label="Ảnh trước"
-                  style={{
-                    position: 'absolute',
-                    left: 12,
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    width: 42,
-                    height: 42,
-                    borderRadius: '50%',
-                    border: 0,
-                    background: 'rgba(255,255,255,.9)',
-                    fontSize: 26,
-                    cursor: 'pointer',
-                  }}
-                >
-                  ‹
-                </button>
-              )}
-
-              {/* NÚT TIẾN */}
-              {anhChiTiet.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => chuyenAnh(1)}
-                  aria-label="Ảnh tiếp theo"
-                  style={{
-                    position: 'absolute',
-                    right: 12,
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    width: 42,
-                    height: 42,
-                    borderRadius: '50%',
-                    border: 0,
-                    background: 'rgba(255,255,255,.9)',
-                    fontSize: 26,
-                    cursor: 'pointer',
-                  }}
-                >
-                  ›
-                </button>
-              )}
-
-              {/* SỐ THỨ TỰ ẢNH */}
-              {anhChiTiet.length > 0 && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    bottom: 12,
-                    right: 12,
-                    background: 'rgba(0,0,0,.65)',
-                    color: 'white',
-                    padding: '6px 13px',
-                    borderRadius: 20,
-                    fontSize: 14,
-                  }}
-                >
-                  Ảnh {anhHienTai + 1} / {anhChiTiet.length}
-                </div>
-              )}
-            </div>
-
-            {/* DANH SÁCH ẢNH THU NHỎ */}
-            {anhChiTiet.length > 1 && (
-              <div
-                style={{
-                  display: 'flex',
-                  gap: 10,
-                  overflowX: 'auto',
-                  padding: '14px 2px',
-                }}
-              >
-                {anhChiTiet.map((anh, index) => (
-                  <button
-                    key={`${anh}-${index}`}
-                    type="button"
-                    onClick={() => {
-                      setAnhHienTai(index)
-                      setAnhLoi(false)
-                    }}
-                    style={{
-                      flexShrink: 0,
-                      padding: 0,
-                      width: 90,
-                      height: 65,
-                      borderRadius: 8,
-                      overflow: 'hidden',
-                      cursor: 'pointer',
-                      border: index === anhHienTai
-                        ? '3px solid #2563eb'
-                        : '2px solid #e5e7eb',
-                      opacity: index === anhHienTai ? 1 : 0.7,
-                    }}
-                  >
-                    <img
-                      src={mediaUrl(anh)}
-                      alt={`Chọn ảnh ${index + 1}`}
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'cover',
-                      }}
-                    />
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: 12,
-                margin: '18px 0',
-              }}
-            >
-              <strong
-                style={{
-                  color: '#dc2626',
-                  fontSize: 23,
-                }}
-              >
-                {giaTrieu(phongChiTiet.price)}
-              </strong>
-
-              <span
-                style={{
-                  background: '#eff6ff',
-                  padding: '7px 12px',
-                  borderRadius: 7,
-                }}
-              >
-                📐 {phongChiTiet.area} m²
-              </span>
-            </div>
-
-            <p>
-              <strong>📍 Địa chỉ:</strong>{' '}
-              {phongChiTiet.address}
-            </p>
-
-            <p>
-              <strong>Khu vực:</strong>{' '}
-              {phongChiTiet.district || 'Chưa cập nhật'}
-            </p>
-
-            <p>
-              <strong>Ngày đăng:</strong>{' '}
-              {phongChiTiet.date}
-            </p>
-
-            <hr
-              style={{
-                border: 0,
-                borderTop: '1px solid #e5e7eb',
-                margin: '20px 0',
-              }}
-            />
-
-            <h3>Mô tả chi tiết</h3>
-
-            <p
-              style={{
-                whiteSpace: 'pre-wrap',
-                lineHeight: 1.8,
-                marginTop: 10,
-              }}
-            >
-              {phongChiTiet.description ||
-                'Chưa có mô tả chi tiết.'}
-            </p>
-
-            <>
-  <CanhBaoGiaAI roomId={phongChiTiet.id}/>
-  <TienIchGIS phong={phongChiTiet} />
-</>
-
-            {/* VIDEO PHÒNG */}
-            {phongChiTiet.video && (
-              <div style={{ marginTop: 25 }}>
-                <h3>Video phòng trọ</h3>
-
-                <video
-                  src={mediaUrl(phongChiTiet.video)}
-                  controls
-                  style={{
-                    width: '100%',
-                    maxHeight: 400,
-                    marginTop: 12,
-                    borderRadius: 10,
-                    background: '#111827',
-                  }}
-                />
-              </div>
-            )}
-
-            <div
-              style={{
-                display: 'flex',
-                gap: 12,
-                flexWrap: 'wrap',
-                marginTop: 25,
-              }}
-            >
-              <button
-                type="button"
-                style={styles.button}
-                disabled={dangXuLyYeuThich.includes(phongChiTiet.id) || phongChiTiet.status !== 'da_duyet'}
-                onClick={() => toggleLuu(phongChiTiet.id)}
-              >
-                {daLuu.includes(phongChiTiet.id)
-                  ? '♥ Đã lưu phòng'
-                  : '♡ Lưu phòng yêu thích'}
-              </button>
-
-              <button
-                type="button"
-                onClick={dongChiTiet}
-                style={{
-                  ...styles.button,
-                  background: '#64748b',
-                }}
-              >
-                Đóng chi tiết
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* HỒ SƠ CÁ NHÂN */}
       {showProfile && nguoiDung && (
@@ -2953,10 +2552,7 @@ function App() {
                     <p style={{ margin: '5px 0' }}>📍 {room.address}</p>
                     <p style={{ margin: '5px 0' }}><strong>{giaTrieu(room.price)}</strong> · {room.area} m²</p>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-                      <button type="button" style={styles.button} onClick={() => {
-                        setShowMyRooms(false)
-                        moChiTiet({ ...room, date: room.created_at ? new Date(room.created_at).toLocaleDateString('vi-VN') : 'Mới cập nhật' })
-                      }}>Xem chi tiết</button>
+                      <a href={duongDanPhong(room.id)} style={styles.button}>Xem chi tiết</a>
                       <button type="button" style={{ ...styles.button, background: '#0f766e' }} onClick={() => moSuaTin(room)}>✎ Chỉnh sửa</button>
                       <button type="button" style={{ ...styles.button, background: '#dc2626' }} disabled={deletingRoomId !== null} onClick={() => xoaTinCuaToi(room)}>
                         {deletingRoomId === room.id ? 'Đang xóa...' : '🗑 Xóa tin'}
@@ -2992,6 +2588,7 @@ function App() {
                     value={editForm[key]} onChange={(event) => setEditForm((prev) => ({ ...prev, [key]: event.target.value }))} />
                 </div>
               ))}
+              <LienHeTinDang form={editForm} setForm={setEditForm} taiKhoan={nguoiDung} />
               <label>📍 Chọn vị trí phòng trọ trên bản đồ</label>
               <BanDoChonViTri
                   address={editForm.address || ""}
@@ -3054,10 +2651,7 @@ function App() {
                     <strong style={{ color: '#dc2626' }}>{giaTrieu(phong.price)}</strong>
                     <p style={{ margin: '6px 0' }}>{phong.area} m²</p>
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
-                      <button type="button" style={styles.button} onClick={() => {
-                        setShowFavorites(false)
-                        moChiTiet({ ...phong, type: 'Phòng trọ', date: phong.saved_at ? new Date(phong.saved_at).toLocaleDateString('vi-VN') : 'Mới cập nhật' })
-                      }}>Xem chi tiết</button>
+                      <a href={duongDanPhong(phong.room_id)} style={styles.button}>Xem chi tiết</a>
                       <button type="button" disabled={dangXuLyYeuThich.includes(phong.room_id)} onClick={() => toggleLuu(phong.room_id)} style={{ ...styles.button, background: '#64748b' }}>♥ Bỏ lưu</button>
                     </div>
                   </div>
@@ -3092,7 +2686,11 @@ function App() {
             <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '16px 0' }}>
               <button type="button" style={{ ...styles.button, background: adminTab === 'rooms' ? '#2563eb' : '#64748b' }} onClick={() => setAdminTab('rooms')}>Quản lý tin đăng</button>
               <button type="button" style={{ ...styles.button, background: adminTab === 'users' ? '#2563eb' : '#64748b' }} onClick={() => { setAdminTab('users'); taiNguoiDungAdmin() }}>Quản lý người dùng</button>
+              <button type="button" style={{ ...styles.button, background: adminTab === 'support' ? '#2563eb' : '#64748b' }} onClick={() => setAdminTab('support')}>Chat hỗ trợ</button>
             </div>
+            {adminTab === 'support' && nguoiDung?.role === 'quan_tri' && (
+              <Suspense fallback={<p role="status">Đang mở hộp thư…</p>}><SupportInbox /></Suspense>
+            )}
             {adminTab === 'rooms' && (<>
 
             <div
@@ -3395,6 +2993,7 @@ function App() {
                 </div>
               ))}
 
+              <LienHeTinDang form={formDangTin} setForm={setFormDangTin} taiKhoan={nguoiDung} />
               <label>📍 Chọn vị trí phòng trọ trên bản đồ</label>
               <BanDoChonViTri
                   address={formDangTin.address}
@@ -3547,7 +3146,7 @@ function App() {
       {showLogin && (
         <div
           style={styles.overlay}
-          onClick={() => setShowLogin(false)}
+          onClick={dongFormDangNhap}
         >
           <div
             style={{
@@ -3558,7 +3157,7 @@ function App() {
           >
             <button
               style={styles.close}
-              onClick={() => setShowLogin(false)}
+              onClick={dongFormDangNhap}
             >
               ×
             </button>
@@ -3615,8 +3214,10 @@ function App() {
 
             {loaiForm === 'login' ? (
               <form onSubmit={xuLyDangNhap}>
-                <label>Tên đăng nhập hoặc email</label>
+                <label htmlFor="login-username">Tên đăng nhập hoặc email</label>
                 <input
+                  id="login-username"
+                  autoComplete="username"
                   style={styles.input}
                   value={usernameEmail}
                   onChange={(event) =>
@@ -3625,8 +3226,10 @@ function App() {
                   required
                 />
 
-                <label>Mật khẩu</label>
+                <label htmlFor="login-password">Mật khẩu</label>
                 <input
+                  id="login-password"
+                  autoComplete="current-password"
                   style={styles.input}
                   type="password"
                   value={password}
@@ -3711,6 +3314,14 @@ function App() {
         </div>
       )}
 
+      {(!nguoiDung || ['nguoi_thue', 'chu_tro', 'quan_tri'].includes(nguoiDung.role)) && (
+        <Suspense fallback={null}>
+          <SupportChat key={nguoiDung?.id ?? 'guest'} open={Boolean(nguoiDung && showSupportChat)}
+            signedIn={Boolean(nguoiDung)} isAdmin={nguoiDung?.role === 'quan_tri'}
+            onOpen={moChatHoTro} onClose={() => setShowSupportChat(false)} />
+        </Suspense>
+      )}
+
             {/* DASHBOARD_AI_BUOC_87 */}
       {nguoiDung?.role === 'quan_tri' && (
       <button
@@ -3773,5 +3384,7 @@ function App() {
   )
 }
 
-export default App
+export default function App() {
+  return window.location.pathname === '/gis-analysis' ? <GISAnalysis /> : <TrangTimPhong />
+}
 

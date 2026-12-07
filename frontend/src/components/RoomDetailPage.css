@@ -1,0 +1,221 @@
+.room-detail-page {
+  grid-area: directory;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(230px, 22%, 308px);
+  grid-template-areas:
+    'breadcrumb breadcrumb'
+    'gallery contact'
+    'summary contact'
+    'description contact'
+    'analysis contact';
+  gap: 16px clamp(16px, 2vw, 26px);
+  align-items: start;
+  min-width: 0;
+}
+
+.room-detail-breadcrumb {
+  grid-area: breadcrumb;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--rental-muted);
+  font-size: 14px;
+}
+
+.room-detail-breadcrumb a,
+.room-detail-state a { color: var(--rental-green); }
+.room-detail-breadcrumb a:hover,
+.room-detail-state a:hover { text-decoration: underline; }
+
+.room-detail-gallery { grid-area: gallery; min-width: 0; }
+
+.room-detail-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: clamp(270px, 32vw, 465px);
+  overflow: hidden;
+  border: 1px solid var(--rental-border);
+  border-radius: 12px;
+  background: #edf1eb;
+  touch-action: pan-y;
+}
+
+.room-detail-stage > :is(img, video) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.room-detail-stage video { background: #232c27; }
+.room-detail-stage .room-detail-illustration { object-fit: cover; object-position: center 49%; }
+
+.room-detail-stage > button {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  transform: translateY(-50%);
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--rental-border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--rental-green);
+  font-size: 27px;
+  line-height: 1;
+}
+
+.room-detail-stage > button:hover { background: var(--rental-light); }
+.room-detail-prev { left: 12px; }
+.room-detail-next { right: 12px; }
+
+.room-detail-photo-status {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: #24362bef;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.room-detail-thumbnails {
+  display: flex;
+  gap: 8px;
+  padding: 9px 3px 3px;
+  overflow-x: auto;
+}
+
+.room-detail-thumbnails button {
+  display: grid;
+  flex: 0 0 clamp(66px, 8vw, 108px);
+  place-items: center;
+  height: 70px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 7px;
+  background: var(--rental-light);
+  color: var(--rental-green);
+  font-weight: 700;
+}
+
+.room-detail-thumbnails button[aria-pressed='true'] { border-color: var(--rental-green); }
+.room-detail-thumbnails img { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+
+.room-detail-summary { grid-area: summary; }
+.room-detail-description { grid-area: description; }
+.room-detail-analysis { grid-area: analysis; min-width: 0; }
+.room-detail-state { grid-area: directory; }
+
+.room-detail-summary,
+.room-detail-description,
+.room-detail-state { padding: clamp(16px, 2vw, 25px); }
+
+.room-detail-summary h1 {
+  margin: 0 0 8px;
+  font-size: clamp(24px, 2.25vw, 36px);
+  line-height: 1.2;
+  letter-spacing: -.025em;
+  overflow-wrap: anywhere;
+}
+
+.room-detail-address { color: var(--rental-muted); }
+
+.room-detail-label {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--rental-light);
+  color: var(--rental-green);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.room-detail-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px clamp(16px, 3vw, 34px);
+  margin-top: 16px;
+  padding-top: 13px;
+  border-top: 1px solid var(--rental-border);
+}
+
+.room-detail-facts dt { color: var(--rental-muted); font-size: 13px; }
+.room-detail-facts dd { color: var(--rental-green); font-size: 19px; font-weight: 700; }
+.room-detail-description h2 { margin-bottom: 8px; font-size: 20px; }
+.room-detail-description p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.room-detail-state h1 { margin-block: 8px 0; font-size: 24px; }
+.room-detail-state p { margin-block: 8px; }
+
+.room-detail-contact {
+  position: sticky;
+  top: 137px;
+  grid-area: contact;
+  overflow: hidden;
+  border: 1px solid #a8c8b0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 2px 9px #1a422017;
+}
+
+.room-detail-contact header { padding: 14px 16px; background: var(--rental-green); color: #fff; }
+.room-detail-contact h2 { font-size: 17px; }
+.room-detail-contact-body { display: grid; gap: 12px; padding: 16px; font-size: 14px; }
+.room-detail-poster { display: flex; align-items: center; gap: 10px; overflow-wrap: anywhere; }
+
+.room-detail-poster > span {
+  display: grid;
+  place-items: center;
+  flex: 0 0 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--rental-light);
+  color: var(--rental-green);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.room-detail-primary,
+.room-detail-save {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--rental-border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--rental-green);
+  font: inherit;
+  font-weight: 700;
+  text-align: center;
+}
+
+.room-detail-primary { background: var(--rental-green); color: #fff; }
+.room-detail-primary:hover { background: #114631; }
+.room-detail-save:hover,
+.room-detail-save[aria-pressed='true'] { background: var(--rental-light); }
+.room-detail-primary:disabled,
+.room-detail-save:disabled { opacity: .65; cursor: default; }
+.room-detail-error { color: #a92b34; }
+
+@media (max-width: 1120px) {
+  .room-detail-contact { top: 14px; }
+}
+
+@media (max-width: 740px) {
+  .room-detail-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'breadcrumb' 'gallery' 'summary' 'contact' 'description' 'analysis';
+  }
+
+  .room-detail-contact { position: static; }
+  .room-detail-thumbnails button { height: 54px; }
+}

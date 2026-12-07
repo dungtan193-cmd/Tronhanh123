@@ -1,0 +1,62 @@
+.room-notifications { position: relative; }
+
+.room-notification-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 3;
+  width: min(360px, calc(100vw - 24px));
+  border: 1px solid var(--rental-border, #dce5dd);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 10px 30px #16362430;
+}
+
+.room-notification-panel header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 15px;
+  border-bottom: 1px solid #edf0eb;
+}
+
+.room-notification-panel h2 { font-size: 17px; }
+.room-notification-panel > p { margin: 13px 15px; font-size: 14px; }
+
+.room-notification-panel header button {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: #edf5ef;
+  color: #175b42;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.room-notification-panel ul { list-style: none; max-height: min(430px, 56dvh); overflow: auto; }
+.room-notification-panel li + li { border-top: 1px solid #edf0eb; }
+
+.room-notification-panel li button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 15px;
+  border: 0;
+  border-left: 3px solid transparent;
+  background: #fff;
+  color: #203529;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.room-notification-panel li button:hover { background: #f6f9f5; }
+.room-notification-panel li button[data-unread='true'] { border-left-color: #327d5b; background: #edf5ef; }
+.room-notification-panel li time { color: #52655a; font-size: 12px; }
+
+@media (max-width: 760px) {
+  .room-notification-panel { position: fixed; top: 65px; inset-inline: 12px; width: auto; }
+}
