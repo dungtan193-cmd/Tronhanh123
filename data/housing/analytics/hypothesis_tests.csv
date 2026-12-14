@@ -1,0 +1,5 @@
+﻿hypothesis,feature,label,sample_size,spearman_rho,p_value,p_adjusted,alpha,reject_h0,conclusion
+H1,center_distance_m,Khoảng cách đến trung tâm,613,-0.56499391579036,5.484528116052424e-53,2.1938112464209696e-52,0.05,True,Bác bỏ H0
+H2,nearest_university_m,Khoảng cách đến đại học,613,-0.4533365324342774,2.1182195130137742e-32,6.354658539041322e-32,0.05,True,Bác bỏ H0
+H3,nearest_metro_m,Khoảng cách đến metro,613,-0.38299159011672734,7.513104321191922e-23,1.5026208642383845e-22,0.05,True,Bác bỏ H0
+H4,total_pois_1km,Tổng tiện ích trong 1 km,613,0.3631981622497025,1.4967267232681342e-20,1.4967267232681342e-20,0.05,True,Bác bỏ H0

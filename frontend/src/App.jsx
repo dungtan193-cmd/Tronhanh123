@@ -1,26 +1,42 @@
-import CanhBaoGiaAI from "./CanhBaoGiaAI";
 import ChiDuongGIS from "./components/ChiDuongGIS";
 import IsochroneLayer from "./components/IsochroneLayer";
 import BanDoChonViTri from "./components/BanDoChonViTri";
 import GISAnalysis from './pages/GISAnalysis'
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { MapContainer, TileLayer, Marker, Popup, Polygon, Polyline, useMap, useMapEvents } from 'react-leaflet'
+import { MapContainer, TileLayer, Marker, Popup, Circle, CircleMarker, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import './App.css'
 import './RentalDirectory.css'
-import DashboardAI from './DashboardAI'
-
-
 const API = 'http://localhost:8000'
 const CumGhimPhong = lazy(() => import('./components/CumGhimPhong'))
 const RoomDetailPage = lazy(() => import('./components/RoomDetailPage'))
+const PriceExplanation = lazy(() => import('./components/PriceExplanation'))
+const DashboardAI = lazy(() => import('./DashboardAI'))
 const SupportChat = lazy(() => import('./components/SupportChat'))
 const SupportInbox = lazy(() => import('./components/SupportChat').then(module => ({ default: module.SupportInbox })))
 const RoomNotifications = lazy(() => import('./components/RoomNotifications'))
 
 const HA_NOI = [21.0285, 105.8542]
+const TAM_BA_THANH_PHO = [17.2, 106.4]
+const THANH_PHO_TAT_CA = { ten: 'Cả 3 thành phố', tam: TAM_BA_THANH_PHO }
+const THANH_PHO = {
+  hn: { ten: 'Hà Nội', tam: HA_NOI, phamVi: [[20.50, 105.10], [21.45, 106.14]], viDu: 'Cầu Giấy' },
+  hcm: { ten: 'TP.HCM', tam: [10.7721, 106.6983], phamVi: [[10.30, 106.32], [11.21, 107.14]], viDu: 'Quận 1' },
+  dn: { ten: 'Đà Nẵng', tam: [16.0600, 108.2270], phamVi: [[15.83, 107.72], [16.29, 108.43]], viDu: 'Hải Châu' },
+}
+const MA_TAT_CA_THANH_PHO = Object.keys(THANH_PHO)
+const CAC_THANH_PHO_THEO_LUA_CHON = {
+  all: MA_TAT_CA_THANH_PHO,
+  hn: ['hn'],
+  hcm: ['hcm'],
+  dn: ['dn'],
+}
+const LOAI_HINH_CHO_THUE = { room: 'Phòng trọ', apartment: 'Căn hộ', house: 'Nhà nguyên căn', other: 'Nhà cho thuê' }
+const MA_TIN_THAM_KHAO = /^(hn|hcm|dn)-\d{5}$/
+const BAN_KINH_LOC_M = 5000
+const THOI_GIAN_QUET_MS = 30_000
 const ESRI_TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
 const ESRI_ATTRIBUTION = 'Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, OpenStreetMap contributors, and the GIS user community'
 
@@ -34,7 +50,10 @@ const MUC_DIEN_TICH = [
 ]
 
 const DINH_DANG_SO = new Intl.NumberFormat('vi-VN')
-const duongDanPhong = (id) => `/phong/${id}`
+const duongDanPhong = (id) => MA_TIN_THAM_KHAO.test(id) ? `/phong-tham-khao/${id}` : `/phong/${id}`
+const duongDanThanhPho = (city, query = {}) => `/?${new URLSearchParams({ city, ...query })}`
+const chuanHoaTimKiem = (value) => (value || '').normalize('NFD').replace(/\p{M}/gu, '')
+  .toLocaleLowerCase('vi').replaceAll('đ', 'd').replace(/[^a-z0-9]+/g, ' ').trim()
 const FORM_TIN_DANG_TRONG = {
   title: '', address: '', district: '', price: '', area: '', description: '',
   latitude: '', longitude: '', contact_name: '', contact_phone: '',
@@ -59,6 +78,34 @@ const coToaDoHopLe = (phong) => {
   const lat = Number(phong.latitude)
   const lng = Number(phong.longitude)
   return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+}
+
+function thanhPhoTinDang(phong) {
+  const diaChi = chuanHoaTimKiem(phong.address).replace(/\s+viet nam$/, '')
+  if (/\b(?:ho chi minh|hcm|sai gon)$/.test(diaChi)) return 'hcm'
+  if (/\bda nang$/.test(diaChi)) return 'dn'
+  if (/\bha noi$/.test(diaChi)) return 'hn'
+  if (coToaDoHopLe(phong)) {
+    const lat = Number(phong.latitude)
+    const lon = Number(phong.longitude)
+    return Object.keys(THANH_PHO).find((ma) => {
+      const [[nam, tay], [bac, dong]] = THANH_PHO[ma].phamVi
+      return lat >= nam && lat <= bac && lon >= tay && lon <= dong
+    }) || 'hn'
+  }
+  return 'hn'
+}
+
+function hienThiTinThamKhao(row, city) {
+  const loai = LOAI_HINH_CHO_THUE[row.kind] || LOAI_HINH_CHO_THUE.other
+  return {
+    id: row.id,
+    title: `${loai} ${row.area_m2} m² · ${row.district}`,
+    address: [...new Set([row.street, row.ward, row.district, THANH_PHO[city].ten].filter(Boolean))].join(', '),
+    district: row.district, price: row.price_vnd, area: row.area_m2,
+    created_at: row.posted_at, date: new Date(row.posted_at).toLocaleDateString('vi-VN'),
+    latitude: row.latitude, longitude: row.longitude, historic_rental: true,
+  }
 }
 
 
@@ -211,6 +258,7 @@ function TienIchGIS({ phong }) {
 
   useEffect(() => {
     if (!isoMinutes || isoData) return
+    if (phong.historic_rental) return
 
     const controller = new AbortController()
 
@@ -249,6 +297,7 @@ function TienIchGIS({ phong }) {
   }, [
     isoMinutes,
     isoData,
+    phong.historic_rental,
     phong.id,
     phong.latitude,
     phong.longitude
@@ -569,7 +618,7 @@ function TienIchGIS({ phong }) {
                         fontSize: "12px",
                         marginTop: "12px"
                     }}>
-                        {"Th\u1EDDi gian \u01B0\u1EDBc t\u00EDnh, ch\u01B0a t\u00EDnh t\u1EAFc \u0111\u01B0\u1EDDng."}
+                        {routeResult.data.route_note || "Th\u1EDDi gian \u01B0\u1EDBc t\u00EDnh, ch\u01B0a t\u00EDnh t\u1EAFc \u0111\u01B0\u1EDDng."}
                     </p>
 
                     {routeResult.data.poi_category === "flood_point" && (
@@ -601,41 +650,75 @@ function TienIchGIS({ phong }) {
       dangChay = true
 
       try {
-        const [resTomTat, resDiemGan] = await Promise.all([
-          fetch(`${API}/api/gis-v2/rooms/${phong.id}/summary`, {
-            signal: controller.signal,
-            cache: 'no-store',
-          }),
-          fetch(`${API}/api/gis-v2/rooms/${phong.id}/nearby?radius_m=1000&limit=3000`, {
-            signal: controller.signal,
-            cache: 'no-store',
-          }),
-        ])
-
-        const [jsonTomTat, jsonDiemGan] = await Promise.all([
-          resTomTat.json(),
-          resDiemGan.json(),
-        ])
-
-        if (!resTomTat.ok || jsonTomTat.status !== 'success') {
-          throw new Error(
-            jsonTomTat.detail || 'Không tải được thông kê GIS.'
+        if (phong.historic_rental) {
+          const response = await fetch(
+            `${API}/api/rental-study/listings/${phong.id}/nearby?radius_m=1000`,
+            { signal: controller.signal, cache: 'no-store' },
           )
+          const result = await response.json()
+          if (!response.ok) {
+            throw new Error(result.detail || 'Không tải được tiện ích gần phòng.')
+          }
+          if (controller.signal.aborted) return
+
+          const points = Array.isArray(result.data) ? result.data : []
+          const count = (category) => points.filter(point => point.category === category).length
+          const nearest = (category) => points
+            .filter(point => point.category === category && Number.isFinite(Number(point.distance_m)))
+            .sort((left, right) => Number(left.distance_m) - Number(right.distance_m))[0]
+          const nearestUniversity = nearest('university')
+          const nearestMetro = nearest('metro_station')
+          const nearestFlood = nearest('flood_point')
+
+          setTomTat({
+            latitude: Number(phong.latitude),
+            longitude: Number(phong.longitude),
+            total_pois_1km: points.length,
+            universities_1km: phong.universities_1km ?? count('university'),
+            hospitals_1km: count('hospital'),
+            bus_stops_1km: count('bus_stop'),
+            parks_1km: count('park'),
+            schools_1km: count('school'),
+            metro_stations_1km: count('metro_station'),
+            flood_points_1km: count('flood_point'),
+            university_name: phong.university_name || nearestUniversity?.name,
+            nearest_university_distance_m: phong.university_km != null
+              ? Number(phong.university_km) * 1000
+              : nearestUniversity?.distance_m,
+            nearest_metro: nearestMetro?.name,
+            nearest_metro_m: nearestMetro?.distance_m,
+            nearest_flood_m: nearestFlood?.distance_m,
+            amenities: phong.amenities || {},
+          })
+          setDiemGan(points)
+          setLoi('')
+        } else {
+          const [resTomTat, resDiemGan] = await Promise.all([
+            fetch(`${API}/api/gis-v2/rooms/${phong.id}/summary`, {
+              signal: controller.signal,
+              cache: 'no-store',
+            }),
+            fetch(`${API}/api/gis-v2/rooms/${phong.id}/nearby?radius_m=1000&limit=3000`, {
+              signal: controller.signal,
+              cache: 'no-store',
+            }),
+          ])
+
+          const [jsonTomTat, jsonDiemGan] = await Promise.all([
+            resTomTat.json(),
+            resDiemGan.json(),
+          ])
+          if (!resTomTat.ok || jsonTomTat.status !== 'success') {
+            throw new Error(jsonTomTat.detail || 'Không tải được thống kê GIS.')
+          }
+          if (!resDiemGan.ok || jsonDiemGan.status !== 'success') {
+            throw new Error(jsonDiemGan.detail || 'Không tải được tiện ích gần phòng.')
+          }
+          if (controller.signal.aborted) return
+          setTomTat(jsonTomTat.data)
+          setDiemGan(Array.isArray(jsonDiemGan.data) ? jsonDiemGan.data : [])
+          setLoi('')
         }
-
-        if (!resDiemGan.ok || jsonDiemGan.status !== 'success') {
-          throw new Error(
-            jsonDiemGan.detail || 'Kh?ng t?i ???c ti?n ?ch g?n ph?ng.'
-          )
-        }
-
-        if (controller.signal.aborted) return
-
-        setTomTat(jsonTomTat.data)
-        setDiemGan(
-          Array.isArray(jsonDiemGan.data) ? jsonDiemGan.data : []
-        )
-        setLoi('')
       } catch (err) {
         if (!controller.signal.aborted) {
           setLoi(String(err.message || 'Không tải được thông kê GIS.'))
@@ -649,13 +732,13 @@ function TienIchGIS({ phong }) {
     taiGIS()
 
     // L?m m?i m?i 30 gi?y khi chi ti?t ph?ng ?ang m?.
-    const intervalId = setInterval(taiGIS, 30000)
+    const intervalId = phong.historic_rental ? null : setInterval(taiGIS, 30000)
 
     return () => {
-      clearInterval(intervalId)
+      if (intervalId) clearInterval(intervalId)
       controller.abort()
     }
-  }, [phong.id])
+  }, [phong.id, phong.historic_rental, phong.latitude, phong.longitude, phong.amenities, phong.universities_1km, phong.university_km, phong.university_name])
 
   const toaDoPhong = tomTat && Number.isFinite(Number(tomTat.latitude)) &&
     Number.isFinite(Number(tomTat.longitude))
@@ -693,7 +776,10 @@ function TienIchGIS({ phong }) {
 @media (max-width: 520px) { .gis-room-section { padding: 12px; } .gis-room-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 `}</style>
       <h3>📍 Tiện ích xung quanh phòng (GIS)</h3>
-      <p className="gis-room-subtitle">Dữ liệu OpenStreetMap qua PostGIS · Bán kính 1 km · Khoảng cách đường chim bay</p>
+      <p className="gis-room-subtitle">{phong.historic_rental
+        ? 'Dữ liệu tiện ích OpenStreetMap quanh vị trí tham khảo · Bán kính 1 km · Khoảng cách đường chim bay'
+        : 'Dữ liệu OpenStreetMap qua PostGIS · Bán kính 1 km · Khoảng cách đường chim bay'}</p>
+      {phong.historic_rental && <p className="gis-room-message">Tin thuộc dữ liệu lịch sử phục vụ tham khảo; vị trí và giá thuê không xác nhận phòng còn trống.</p>}
       {dangTai && <p>Đang tải dữ liệu tiện ích gần phòng...</p>}
       {!dangTai && loi && <p className="gis-room-message">{loi}</p>}
       {!dangTai && !loi && tomTat && (
@@ -728,17 +814,26 @@ function TienIchGIS({ phong }) {
               : dinhDangKhoangCachGIS(tomTat.nearest_flood_m)}
           </p>
 
+          {phong.historic_rental && (
+            <p className="gis-room-nearest"><strong>Tiện nghi được ghi nhận:</strong>{' '}
+              {[
+                ['furnished', 'Có nội thất'],
+                ['air_conditioned', 'Điều hòa'],
+                ['private_bathroom', 'Vệ sinh riêng'],
+                ['parking', 'Chỗ để xe'],
+              ].filter(([key]) => tomTat.amenities?.[key]).map(([, label]) => label).join(' · ') || 'Tin không ghi nhận tiện nghi cụ thể.'}
+            </p>
+          )}
+
           <label className="gis-room-filter">Lọc điểm tiện ích:{' '}
             <select value={loaiLoc} onChange={(e) => chonLoaiGIS(e.target.value)}>
               <option value="all">Tất cả ({diemGan.length} điểm hiển thị)</option>
               {Object.entries(NHAN_POI_GIS).map(([key, label]) =>
                 <option key={key} value={key}>{label}</option>)}
             </select>
-{routingControls}
-
-{isoControls}
-
           </label>
+          {routingControls}
+          {!phong.historic_rental && isoControls}
           {toaDoPhong && (
             <div className="gis-room-map">
               <MapContainer key={`gis-${phong.id}`} center={toaDoPhong} zoom={15}
@@ -752,14 +847,15 @@ function TienIchGIS({ phong }) {
         poi={routeEnabled ? routePoi : null}
         mode={routeMode}
         onResult={setRouteResult}
+        historicRental={Boolean(phong.historic_rental)}
     />
 
 
 
-    <IsochroneLayer
+    {!phong.historic_rental && <IsochroneLayer
       data={isoData}
       minutes={isoMinutes}
-    />
+    />}
 
 
                 <Marker position={toaDoPhong} icon={GHIM}>
@@ -802,28 +898,63 @@ function TienIchGIS({ phong }) {
   )
 }
 
-// BƯỚC 85.9: kiểm tra điểm nằm trong đa giác (ray casting), tọa độ [lat, lng].
-function namTrongDaGiac(lat, lng, dinh) {
-  if (!Array.isArray(dinh) || dinh.length < 3) return false
-  let inside = false
-  for (let i = 0, j = dinh.length - 1; i < dinh.length; j = i++) {
-    const [yi, xi] = dinh[i]
-    const [yj, xj] = dinh[j]
-    const cross = (yi > lat) !== (yj > lat) &&
-      lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi
-    if (cross) inside = !inside
-  }
-  return inside
-}
-
-function VeVungTrenBanDo({ dangVe, onThemDinh }) {
-  const map = useMapEvents({ click(event) { if (dangVe) onThemDinh([event.latlng.lat, event.latlng.lng]) } })
+function VungLocTrenBanDo({ dangChon, dangQuet, tam, onChonTam }) {
+  const vongLoc = useRef(null)
+  const map = useMapEvents({
+    click(event) {
+      if (dangChon) {
+        const { lat, lng } = map.wrapLatLng(event.latlng)
+        onChonTam([lat, lng])
+      }
+    },
+  })
 
   useEffect(() => {
-    if (dangVe) map.closePopup()
-  }, [dangVe, map])
+    if (dangChon) map.closePopup()
+  }, [dangChon, map])
 
-  return null
+  useEffect(() => {
+    const thangDo = L.control.scale({ metric: true, imperial: false }).addTo(map)
+    return () => thangDo.remove()
+  }, [map])
+
+  useEffect(() => {
+    if (tam) map.fitBounds(L.latLng(tam).toBounds(BAN_KINH_LOC_M * 2), { padding: [24, 24], animate: false })
+  }, [map, tam])
+
+  useEffect(() => {
+    const vong = vongLoc.current
+    if (!dangQuet || !vong) return
+
+    const luotQuet = L.DomUtil.create('div', 'rental-radius-sweep leaflet-zoom-hide', map.getPanes().overlayPane)
+    luotQuet.setAttribute('aria-hidden', 'true')
+    luotQuet.style.setProperty('--sweep-duration', `${THOI_GIAN_QUET_MS}ms`)
+
+    const canhTheoVong = () => {
+      const bounds = vong.getBounds()
+      const corner = map.latLngToLayerPoint(bounds.getNorthWest())
+      const size = map.latLngToLayerPoint(bounds.getSouthEast()).subtract(corner)
+      L.DomUtil.setPosition(luotQuet, corner)
+      luotQuet.style.width = `${size.x}px`
+      luotQuet.style.height = `${size.y}px`
+    }
+
+    canhTheoVong()
+    map.on('zoomend viewreset moveend resize', canhTheoVong)
+    return () => {
+      map.off('zoomend viewreset moveend resize', canhTheoVong)
+      luotQuet.remove()
+    }
+  }, [map, tam, dangQuet])
+
+  return tam && (
+    <>
+      <Circle ref={vongLoc} center={tam} radius={BAN_KINH_LOC_M} interactive={false}
+        pathOptions={{ className: 'rental-radius-circle', color: '#2563eb', fillColor: '#3b82f6', fillOpacity: 0.15, weight: 2 }} />
+      <CircleMarker center={tam} radius={5} interactive={false}
+        pathOptions={{ color: '#fff', fillColor: '#1d4ed8', fillOpacity: 1, weight: 2 }} />
+    </>
+  )
 }
 
 function GhimPhongTro({ phong }) {
@@ -837,6 +968,7 @@ function GhimPhongTro({ phong }) {
         <div style={{ minWidth: 180, maxWidth: 250, color: '#1f2937' }}>
           <strong>{phong.title}</strong>
           <p style={{ margin: '6px 0' }}>{phong.address}</p>
+          {phong.historic_rental && <p>Tin tham khảo</p>}
           <p style={{ margin: '6px 0', color: '#dc2626', fontWeight: 700 }}>{giaTrieu(phong.price)}</p>
           <a href={duongDanPhong(phong.id)} style={{ ...styles.button, padding: '7px 12px', display: 'inline-block', color: '#fff' }}>
             Xem chi tiết
@@ -884,11 +1016,16 @@ function LienHeTinDang({ form, setForm, taiKhoan }) {
 }
 
 function TrangTimPhong() {
-  const chiTietId = window.location.pathname.match(/^\/phong\/(\d+)\/?$/)?.[1]
-  const trangDanhSach = chiTietId ? '/' : ''
-  const [showDashboardAI, setShowDashboardAI] = useState(false)
-  const [showSupportChat, setShowSupportChat] = useState(false)
-  const dangNhapDeChat = useRef(false)
+  const mauThamKhao = window.location.pathname.match(/^\/phong-tham-khao\/((?:hn|hcm|dn)-\d{5})\/?$/)?.[1]
+  const chiTietId = mauThamKhao || window.location.pathname.match(/^\/phong\/(\d+)\/?$/)?.[1]
+  const [thanhPho, setThanhPho] = useState(() => {
+    const city = mauThamKhao?.split('-')[0] || new URLSearchParams(window.location.search).get('city')
+    return city === 'all' || Object.hasOwn(THANH_PHO, city) ? city : 'all'
+  })
+  const khuVucThanhPho = thanhPho === 'all' ? THANH_PHO_TAT_CA : THANH_PHO[thanhPho]
+  const trangDanhSach = chiTietId ? duongDanThanhPho(thanhPho) : ''
+  const [openChat, setOpenChat] = useState(null)
+  const dangNhapDeChat = useRef(null)
   // Thông báo và xác nhận riêng của ứng dụng, không dùng hộp thoại trình duyệt.
   const [appNotice, setAppNotice] = useState(null)
   const [appConfirm, setAppConfirm] = useState(null)
@@ -910,80 +1047,93 @@ function TrangTimPhong() {
     if (resolve) resolve(accepted)
   }
   const [showMap, setShowMap] = useState(() => window.location.hash === '#ban-do')
-  const [dangVeVung, setDangVeVung] = useState(false)
-  const [dinhDangVe, setDinhDangVe] = useState([])
-  const [vungDaChot, setVungDaChot] = useState(null)
-  const [trangPolygon, setTrangPolygon] = useState(1)
-  const [ketQuaPostGIS, setKetQuaPostGIS] = useState(null)
-  const [dangLocPostGIS, setDangLocPostGIS] = useState(false)
-  const [loiPostGIS, setLoiPostGIS] = useState('')
+  const [dangChonTam, setDangChonTam] = useState(false)
+  const [tamVungLoc, setTamVungLoc] = useState(null)
+  const [tamDaQuet, setTamDaQuet] = useState(null)
   useEffect(() => {
-    if (!vungDaChot) {
-      setKetQuaPostGIS(null)
-      setDangLocPostGIS(false)
-      setLoiPostGIS('')
-      return
-    }
-    const controller = new AbortController()
-    setKetQuaPostGIS(null)
-    setDangLocPostGIS(true)
-    setLoiPostGIS('')
-    fetch(`${API}/api/gis/rooms/within-polygon`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ coordinates: vungDaChot.map(([lat, lng]) => [lng, lat]) }),
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const result = await response.json()
-        if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Không lọc được vùng bằng PostGIS')
-        if (!Array.isArray(result.data)) throw new Error('Phản hồi PostGIS không hợp lệ')
-        setKetQuaPostGIS(result.data.map((room) => Number(room.id)))
-      })
-      .catch((error) => { if (error.name !== 'AbortError') setLoiPostGIS(error.message) })
-      .finally(() => { if (!controller.signal.aborted) setDangLocPostGIS(false) })
-    return () => controller.abort()
-  }, [vungDaChot])
-  const themDinhVung = (point) => setDinhDangVe((prev) => [...prev, point])
+    if (!tamVungLoc) return
+    const giamChuyenDong = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const henGio = window.setTimeout(() => setTamDaQuet(tamVungLoc), giamChuyenDong ? 0 : THOI_GIAN_QUET_MS)
+    return () => window.clearTimeout(henGio)
+  }, [tamVungLoc])
+
+  const chonTamVung = (point) => {
+    setTamVungLoc(point)
+    setTamDaQuet(null)
+    setDangChonTam(false)
+    setTrangHienTai(1)
+  }
   const xoaVung = () => {
-    setDinhDangVe([])
-    setVungDaChot(null)
-    setDangVeVung(false)
-    setTrangPolygon(1)
+    setTamVungLoc(null)
+    setTamDaQuet(null)
+    setDangChonTam(false)
+    setTrangHienTai(1)
   }
 
   // BƯỚC 74: Thống kê các tin đã duyệt từ PostgreSQL
   const [showStats, setShowStats] = useState(false)
-  const [stats, setStats] = useState(null)
-  const [statsLoading, setStatsLoading] = useState(false)
-  const [statsError, setStatsError] = useState('')
-
-  const taiThongKe = async () => {
-    setStatsLoading(true)
-    setStatsError('')
-    try {
-      const response = await fetch(`${API}/api/rooms/stats`, { cache: 'no-store' })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.detail || 'Không tải được thống kê!')
-      setStats(result.data)
-    } catch (error) {
-      setStatsError(error.message)
-    } finally {
-      setStatsLoading(false)
-    }
-  }
 
   const moThongKe = () => {
     setShowStats(true)
-    taiThongKe()
     window.setTimeout(() => document.getElementById('thong-ke-phong')?.scrollIntoView({ behavior: 'smooth' }), 50)
   }
 
 
   // DANH SÁCH PHÒNG
-  const [phongTro, setPhongTro] = useState([])
-  const [dangTaiPhong, setDangTaiPhong] = useState(true)
-  const [loiTaiPhong, setLoiTaiPhong] = useState('')
+  const [tinDang, setTinDang] = useState([])
+  const [dangTaiTinDang, setDangTaiTinDang] = useState(true)
+  const [loiTinDang, setLoiTinDang] = useState('')
+  const lanTaiTinDang = useRef(0)
+  const [cacBoDuLieu, setCacBoDuLieu] = useState({})
+  const [loiBoDuLieu, setLoiBoDuLieu] = useState(null)
+  const [lanThuLai, setLanThuLai] = useState(0)
+  const danhSachMaThanhPho = CAC_THANH_PHO_THEO_LUA_CHON[thanhPho]
+  const tinThamKhao = useMemo(() => {
+    if (thanhPho !== 'all') return cacBoDuLieu[thanhPho]
+    if (!danhSachMaThanhPho.every((code) => Array.isArray(cacBoDuLieu[code]))) return null
+    return danhSachMaThanhPho.flatMap((code) => cacBoDuLieu[code])
+  }, [cacBoDuLieu, danhSachMaThanhPho, thanhPho])
+  const loiTaiPhong = loiBoDuLieu?.thanhPho === thanhPho ? loiBoDuLieu.thongBao : ''
+  const dangTaiPhong = !tinThamKhao && !loiTaiPhong
+  const phongTro = useMemo(() => [
+    ...tinDang.filter((phong) => thanhPho === 'all' || phong.city === thanhPho),
+    ...(tinThamKhao || []),
+  ], [tinDang, tinThamKhao, thanhPho])
+  const stats = useMemo(() => {
+    const rows = phongTro.filter((phong) => Number.isFinite(Number(phong.price)) && Number.isFinite(Number(phong.area)))
+    const total = rows.length
+    const average = (items, field) => items.length
+      ? items.reduce((sum, item) => sum + Number(item[field]), 0) / items.length
+      : 0
+    const byPrice = [
+      { label: 'Dưới 3 triệu', count: 0 },
+      { label: '3–5 triệu', count: 0 },
+      { label: 'Trên 5 triệu', count: 0 },
+    ]
+    const districts = new Map()
+    rows.forEach((room) => {
+      const price = Number(room.price)
+      const bucket = price < 3_000_000 ? 0 : price <= 5_000_000 ? 1 : 2
+      byPrice[bucket].count += 1
+      const district = room.district || 'Chưa rõ khu vực'
+      if (!districts.has(district)) districts.set(district, [])
+      districts.get(district).push(room)
+    })
+    return {
+      total_rooms: total,
+      average_price: average(rows, 'price'),
+      average_area: average(rows, 'area').toFixed(1),
+      min_price: rows.length ? Math.min(...rows.map((room) => Number(room.price))) : 0,
+      max_price: rows.length ? Math.max(...rows.map((room) => Number(room.price))) : 0,
+      by_price: byPrice,
+      by_district: [...districts.entries()]
+        .map(([district, items]) => ({ district, count: items.length, average_price: average(items, 'price') }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 12),
+    }
+  }, [phongTro])
+  const statsLoading = dangTaiTinDang || dangTaiPhong
+  const statsError = loiTinDang || loiTaiPhong
 
   // TÌM KIẾM
   const [tuKhoa, setTuKhoa] = useState(() => new URLSearchParams(window.location.search).get('q') ?? '')
@@ -993,9 +1143,6 @@ function TrangTimPhong() {
   const [moBoLoc, setMoBoLoc] = useState(() => window.location.hash === '#bo-loc' || window.matchMedia('(min-width: 861px)').matches)
   const [sapXep, setSapXep] = useState('new')
   const [trangHienTai, setTrangHienTai] = useState(1)
-  const [duLieuPhanTrang, setDuLieuPhanTrang] = useState({ data: [], total: 0, page: 1, total_pages: 1 })
-  const [dangTaiTrang, setDangTaiTrang] = useState(true)
-  const [loiTaiTrang, setLoiTaiTrang] = useState('')
   const [daLuu, setDaLuu] = useState([])
   const [phongYeuThich, setPhongYeuThich] = useState([])
   const [showFavorites, setShowFavorites] = useState(false)
@@ -1064,28 +1211,23 @@ function TrangTimPhong() {
   const [anhLoiCard, setAnhLoiCard] = useState([])
 
   const taiDanhSachPhong = async () => {
-    setDangTaiPhong(true)
-    setLoiTaiPhong('')
+    const lanTai = ++lanTaiTinDang.current
+    setDangTaiTinDang(true)
+    setLoiTinDang('')
 
     try {
-      const response = await fetch(`${API}/api/rooms`, { cache: 'no-store' })
-      if (!response.ok) {
-        throw new Error('Không thể tải danh sách phòng trọ!')
-      }
+      const response = await fetch(`${API}/api/rooms?include_reference=false`, { cache: 'no-store' })
+      if (!response.ok) throw new Error('Chưa tải được tin do người dùng đăng.')
 
       const result = await response.json()
       const rooms = Array.isArray(result.data) ? result.data : []
-
-      // BƯỚC 85.11: Đồng bộ tọa độ từ PostGIS khi API danh sách cũ
-      // chưa trả latitude/longitude. Chỉ hỏi GIS cho phòng thiếu tọa độ.
-      // Không làm hỏng việc tải danh sách nếu GIS tạm thời không hoạt động.
-      const roomsWithCoordinates = rooms
-
-      setPhongTro(
-        roomsWithCoordinates
+      if (lanTai !== lanTaiTinDang.current) return
+      setTinDang(
+        rooms
           .filter((phong) => phong.status === 'da_duyet')
           .map((phong) => ({
             ...phong,
+            city: thanhPhoTinDang(phong),
             title: phong.title || '',
             address: phong.address || '',
             price: Number(phong.price),
@@ -1100,10 +1242,21 @@ function TrangTimPhong() {
           }))
       )
     } catch (error) {
-      setLoiTaiPhong(error.message)
+      if (lanTai === lanTaiTinDang.current) setLoiTinDang(error.message)
     } finally {
-      setDangTaiPhong(false)
+      if (lanTai === lanTaiTinDang.current) setDangTaiTinDang(false)
     }
+  }
+
+  const taiThongKe = () => {
+    void taiDanhSachPhong()
+    setCacBoDuLieu((previous) => {
+      const next = { ...previous }
+      danhSachMaThanhPho.forEach((code) => delete next[code])
+      return next
+    })
+    setLoiBoDuLieu(null)
+    setLanThuLai((value) => value + 1)
   }
 
   useEffect(() => {
@@ -1119,6 +1272,29 @@ function TrangTimPhong() {
       })
       .catch(() => {})
   }, [chiTietId])
+
+  useEffect(() => {
+    if (chiTietId) return
+    const canTai = danhSachMaThanhPho.filter((code) => !Array.isArray(cacBoDuLieu[code]))
+    if (canTai.length === 0) return
+    const controller = new AbortController()
+    Promise.all(canTai.map(async (code) => {
+      const response = await fetch(`${API}/api/rental-study/cities/${code}`, { signal: controller.signal })
+      if (!response.ok) throw new Error(`Chưa tải được tin tham khảo tại ${THANH_PHO[code].ten}.`)
+      const data = await response.json()
+      return [code, data.rows.map((row) => hienThiTinThamKhao(row, code))]
+    }))
+      .then((entries) => {
+        if (!controller.signal.aborted) {
+          setCacBoDuLieu((prev) => ({ ...prev, ...Object.fromEntries(entries) }))
+          setLoiBoDuLieu(null)
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLoiBoDuLieu({ thanhPho, thongBao: 'Chưa tải được đủ tin tham khảo tại khu vực đã chọn.' })
+      })
+    return () => controller.abort()
+  }, [chiTietId, thanhPho, cacBoDuLieu, danhSachMaThanhPho, lanThuLai])
 
   // Đồng bộ các cửa sổ riêng tư khi phiên đăng nhập thay đổi trên máy chủ.
   useEffect(() => {
@@ -1147,8 +1323,7 @@ function TrangTimPhong() {
         const biKhoa = response.status === 403 && /khóa|khoá|locked|inactive|vô hiệu|disabled/i.test(detail)
 
         setNguoiDung(nextUser)
-        setShowSupportChat(false)
-        setShowDashboardAI(false)
+        setOpenChat(null)
         setShowProfile(false)
         setShowPost(false)
         setShowMyRooms(false)
@@ -1221,109 +1396,75 @@ function TrangTimPhong() {
     return phong.image ? [phong.image] : []
   }
 
-  // LỌC PHÒNG
-  const danhSachPhong = phongTro
-    .filter((phong) => {
-      const keyword = tuKhoa.toLowerCase().trim()
-
-      const khopTuKhoa =
-        phong.title.toLowerCase().includes(keyword) ||
-        phong.address.toLowerCase().includes(keyword) ||
-        (phong.district || '').toLowerCase().includes(keyword)
-
-      const khopKhuVuc = !khuVuc.trim() ||
-        (phong.district || '').toLowerCase().includes(khuVuc.toLowerCase().trim()) ||
-        (phong.address || '').toLowerCase().includes(khuVuc.toLowerCase().trim())
-
-      const gia = phong.price / 1000000
-
-      const khopGia =
-        khoangGia === 'all' ||
-        (khoangGia === 'under3' && gia < 3) ||
-        (khoangGia === '3to5' && gia >= 3 && gia <= 5) ||
-        (khoangGia === 'over5' && gia > 5)
-
-      const dienTich = Number(phong.area)
-      const khopDienTich =
-        khoangDienTich === 'all' ||
-        (khoangDienTich === 'under20' && dienTich < 20) ||
-        (khoangDienTich === '20to30' && dienTich >= 20 && dienTich <= 30) ||
-        (khoangDienTich === '30to50' && dienTich > 30 && dienTich <= 50) ||
-        (khoangDienTich === 'over50' && dienTich > 50)
-
-      return khopTuKhoa && khopKhuVuc && khopGia && khopDienTich
-    })
-    .sort((a, b) => {
-      if (sapXep === 'low') return a.price - b.price
-      if (sapXep === 'high') return b.price - a.price
-      if (sapXep === 'area_small') return Number(a.area) - Number(b.area)
-      if (sapXep === 'area_large') return Number(b.area) - Number(a.area)
-      if (sapXep === 'old') return new Date(a.created_at || 0) - new Date(b.created_at || 0)
-      return new Date(b.created_at || 0) -
-        new Date(a.created_at || 0)
-    })
-
-  // Backend phân trang thẻ phòng. Dữ liệu bản đồ vẫn lấy từ API đầy đủ.
+  // Lọc và phân trang trên cùng một danh sách tin thật cùng tin tham khảo.
   const SO_PHONG_MOI_TRANG = 6
-  // BƯỚC 85.10: kết quả không gian do PostGIS ST_Covers quyết định.
-  // Vẫn áp dụng các bộ lọc từ khóa/giá/diện tích hiện tại lên tập ID trả về.
-  // Không âm thầm quay về lọc frontend nếu backend gặp lỗi.
-  const idPhongTrongVung = new Set(ketQuaPostGIS || [])
-  const phongTrongVung = vungDaChot
-    ? (ketQuaPostGIS ? danhSachPhong.filter((phong) => idPhongTrongVung.has(Number(phong.id))) : [])
+  const danhSachPhong = useMemo(() => {
+    const tuKhoaChuanHoa = chuanHoaTimKiem(tuKhoa)
+    const khuVucChuanHoa = chuanHoaTimKiem(khuVuc)
+
+    return phongTro
+      .filter((phong) => {
+        const noiDung = chuanHoaTimKiem(`${phong.title || ''} ${phong.address || ''} ${phong.district || ''}`)
+        const khopTuKhoa = !tuKhoaChuanHoa || noiDung.includes(tuKhoaChuanHoa)
+        const khopKhuVuc = !khuVucChuanHoa || noiDung.includes(khuVucChuanHoa)
+        const gia = Number(phong.price) / 1_000_000
+        const khopGia = khoangGia === 'all' ||
+          (khoangGia === 'under3' && gia < 3) ||
+          (khoangGia === '3to5' && gia >= 3 && gia <= 5) ||
+          (khoangGia === 'over5' && gia > 5)
+        const dienTich = Number(phong.area)
+        const khopDienTich = khoangDienTich === 'all' ||
+          (khoangDienTich === 'under20' && dienTich < 20) ||
+          (khoangDienTich === '20to30' && dienTich >= 20 && dienTich <= 30) ||
+          (khoangDienTich === '30to50' && dienTich > 30 && dienTich <= 50) ||
+          (khoangDienTich === 'over50' && dienTich > 50)
+
+        return khopTuKhoa && khopKhuVuc && khopGia && khopDienTich
+      })
+      .sort((a, b) => {
+        if (sapXep === 'low') return Number(a.price) - Number(b.price)
+        if (sapXep === 'high') return Number(b.price) - Number(a.price)
+        if (sapXep === 'area_small') return Number(a.area) - Number(b.area)
+        if (sapXep === 'area_large') return Number(b.area) - Number(a.area)
+        if (sapXep === 'old') return new Date(a.created_at || 0) - new Date(b.created_at || 0)
+        return new Date(b.created_at || 0) - new Date(a.created_at || 0)
+      })
+  }, [phongTro, tuKhoa, khuVuc, khoangGia, khoangDienTich, sapXep])
+
+  const danhSachKhuVuc = useMemo(() => [...new Set(phongTro.map((phong) => phong.district?.trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'vi')), [phongTro])
+  const dangQuetVung = Boolean(tamVungLoc && (!tamDaQuet ||
+    tamDaQuet.lat !== tamVungLoc.lat || tamDaQuet.lng !== tamVungLoc.lng))
+  const phongTrongVung = tamVungLoc && !dangQuetVung
+    ? danhSachPhong.filter((phong) => coToaDoHopLe(phong) &&
+      L.latLng(tamVungLoc.lat, tamVungLoc.lng).distanceTo(L.latLng(Number(phong.latitude), Number(phong.longitude))) <= BAN_KINH_LOC_M)
     : null
-  const tongKetQua = vungDaChot ? phongTrongVung.length : duLieuPhanTrang.total
-  const tongSoTrang = vungDaChot ? Math.max(1, Math.ceil(tongKetQua / 6)) : (duLieuPhanTrang.total_pages || 1)
-  const trangDangXem = vungDaChot ? Math.min(trangPolygon, tongSoTrang) : (duLieuPhanTrang.page || 1)
-  const phongTrangHienTai = vungDaChot
-    ? phongTrongVung.slice((trangDangXem - 1) * 6, trangDangXem * 6)
-    : duLieuPhanTrang.data
+  const ketQuaHienThi = tamVungLoc ? (phongTrongVung || []) : danhSachPhong
+  const tongKetQua = ketQuaHienThi.length
+  const tongSoTrang = Math.max(1, Math.ceil(tongKetQua / SO_PHONG_MOI_TRANG))
+  const trangDangXem = Math.min(trangHienTai, tongSoTrang)
+  const phongTrangHienTai = ketQuaHienThi.slice(
+    (trangDangXem - 1) * SO_PHONG_MOI_TRANG,
+    trangDangXem * SO_PHONG_MOI_TRANG,
+  )
+  const dangTaiDanhSach = dangTaiTinDang || dangTaiPhong
+  const loiDanhSach = loiTinDang || loiTaiPhong
 
   useEffect(() => {
     setTrangHienTai(1)
-  }, [tuKhoa, khuVuc, khoangGia, khoangDienTich, sapXep])
-
-  useEffect(() => {
-    if (chiTietId) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(async () => {
-      setDangTaiTrang(true)
-      setLoiTaiTrang('')
-      try {
-        const params = new URLSearchParams({
-          page: String(trangHienTai), limit: String(SO_PHONG_MOI_TRANG),
-          keyword: tuKhoa.trim(), district: khuVuc.trim(),
-          price_range: khoangGia, area_range: khoangDienTich,
-          sort: sapXep,
-        })
-        const response = await fetch(`${API}/api/rooms/paged?${params}`, { signal: controller.signal })
-        const result = await response.json()
-        if (!response.ok) throw new Error(result.detail || 'Không tải được trang phòng trọ!')
-        const rooms = (Array.isArray(result.data) ? result.data : []).map((phong) => ({
-          ...phong, type: 'Phòng trọ',
-          date: phong.created_at ? new Date(phong.created_at).toLocaleDateString('vi-VN') : 'Mới cập nhật',
-        }))
-        setDuLieuPhanTrang({ data: rooms, total: result.total, page: result.page, total_pages: result.total_pages })
-      } catch (error) {
-        if (error.name !== 'AbortError') setLoiTaiTrang(error.message)
-      } finally {
-        if (!controller.signal.aborted) setDangTaiTrang(false)
-      }
-    }, 200)
-    return () => { window.clearTimeout(timer); controller.abort() }
-  }, [chiTietId, trangHienTai, tuKhoa, khuVuc, khoangGia, khoangDienTich, sapXep, phongTro])
+  }, [tuKhoa, khuVuc, khoangGia, khoangDienTich, sapXep, thanhPho])
 
   const chuyenTrang = (trangMoi) => {
     if (trangMoi < 1 || trangMoi > tongSoTrang || trangMoi === trangDangXem) return
-    if (vungDaChot) setTrangPolygon(trangMoi)
-    else setTrangHienTai(trangMoi)
+    setTrangHienTai(trangMoi)
     document.getElementById('danh-sach-phong')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const phongTrenBanDo = (phongTrongVung || danhSachPhong).filter(coToaDoHopLe)
-  const danhSachKhuVuc = useMemo(() => [...new Set(phongTro.map(phong => phong.district?.trim()).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, 'vi')), [phongTro])
-  const dangLoc = Boolean(vungDaChot || tuKhoa.trim() || khuVuc.trim() || khoangGia !== 'all' || khoangDienTich !== 'all')
+  const phongTrenBanDo = (tamVungLoc ? (phongTrongVung || []) : danhSachPhong).filter(coToaDoHopLe)
+  const thongBaoVung = dangQuetVung
+    ? 'Đang quét phòng trong bán kính 5 km…'
+    : `${DINH_DANG_SO.format(phongTrenBanDo.length)} phòng trong bán kính 5 km theo khoảng cách đường chim bay`
+  const dangLoc = Boolean(tamVungLoc || tuKhoa.trim() || khuVuc.trim() || khoangGia !== 'all' || khoangDienTich !== 'all')
   const xoaBoLoc = () => {
     setTuKhoa('')
     setKhuVuc('')
@@ -1403,24 +1544,24 @@ function TrangTimPhong() {
   }
 
   const moForm = (loai) => {
-    dangNhapDeChat.current = false
+    dangNhapDeChat.current = null
     setLoaiForm(loai)
     setThongBao('')
     setShowLogin(true)
   }
 
   const dongFormDangNhap = () => {
-    dangNhapDeChat.current = false
+    dangNhapDeChat.current = null
     setShowLogin(false)
   }
 
-  const moChatHoTro = () => {
+  const moChatHoTro = (channel) => {
     if (nguoiDung) {
-      setShowSupportChat(true)
+      setOpenChat(channel)
     } else {
       moForm('login')
-      dangNhapDeChat.current = true
-      setThongBao('Vui lòng đăng nhập trước khi chat hỗ trợ.')
+      dangNhapDeChat.current = channel
+      setThongBao(channel === 'ai' ? 'Vui lòng đăng nhập để dùng Trợ lý AI.' : 'Vui lòng đăng nhập trước khi chat hỗ trợ.')
     }
   }
 
@@ -1479,8 +1620,8 @@ function TrangTimPhong() {
       setShowLogin(false)
       setShowAdmin(false)
       if (dangNhapDeChat.current) {
-        setShowSupportChat(true)
-        dangNhapDeChat.current = false
+        setOpenChat(user.role === 'quan_tri' ? 'support' : dangNhapDeChat.current)
+        dangNhapDeChat.current = null
       }
       setUsernameEmail('')
       setPassword('')
@@ -1630,7 +1771,7 @@ function TrangTimPhong() {
       setPasswordForm({ old_password: '', new_password: '', confirm_password: '' })
       setShowProfile(false)
       setNguoiDung(null)
-      setShowSupportChat(false)
+      setOpenChat(null)
       setShowMyRooms(false)
       setMyRooms([])
       setEditingRoom(null)
@@ -1664,7 +1805,7 @@ function TrangTimPhong() {
       }
 
       setNguoiDung(null)
-      setShowSupportChat(false)
+      setOpenChat(null)
       setShowProfile(false)
       setPasswordForm({ old_password: '', new_password: '', confirm_password: '' })
       setShowMyRooms(false)
@@ -2032,12 +2173,12 @@ function TrangTimPhong() {
           <div className="rental-search-controls">
             <form className="rental-search" role="search" onSubmit={(event) => {
               event.preventDefault()
-              if (chiTietId) window.location.assign(`/?q=${encodeURIComponent(tuKhoa.trim())}#danh-sach-phong`)
+              if (chiTietId) window.location.assign(`${duongDanThanhPho(thanhPho, { q: tuKhoa.trim() })}#danh-sach-phong`)
               else document.getElementById('danh-sach-phong')?.scrollIntoView({ block: 'start' })
             }}>
               <span aria-hidden="true">⌕</span>
               <input type="search" aria-label="Tìm theo tên phòng hoặc khu vực"
-                placeholder="Tìm phòng tại Hà Nội" value={tuKhoa} onChange={(event) => setTuKhoa(event.target.value)} />
+                placeholder="Tìm theo tên phòng hoặc khu vực" value={tuKhoa} onChange={(event) => setTuKhoa(event.target.value)} />
               <button type="submit">Tìm kiếm</button>
             </form>
             {chiTietId ? <a className="rental-filter-trigger" href="/#bo-loc">Bộ lọc</a> : (
@@ -2096,8 +2237,9 @@ function TrangTimPhong() {
           </div>
         </div>
         <nav className="navigation rental-navigation" aria-label="Điều hướng chính">
-          <a className="active" href={`${trangDanhSach}#danh-sach`}>Phòng trọ Hà Nội</a>
+          <a className="active" href={`${trangDanhSach}#danh-sach`}>Tìm phòng trọ</a>
           <a href={`${trangDanhSach}#ban-do`} onClick={() => { if (!chiTietId) setShowMap(true) }}>Bản đồ</a>
+          <a href="/du-lieu-thue">Trung tâm phân tích</a>
           <button type="button" onClick={moDangTin}>Cho thuê phòng</button>
         </nav>
       </header>
@@ -2108,14 +2250,44 @@ function TrangTimPhong() {
             <RoomDetailPage api={API} roomId={chiTietId} mediaUrl={mediaUrl} getImages={layAnhPhong} formatPrice={giaTrieu}
               saved={daLuu.includes(Number(chiTietId))} saving={dangXuLyYeuThich.includes(Number(chiTietId))}
               onSave={() => toggleLuu(Number(chiTietId))}
-              renderAnalysis={room => <><CanhBaoGiaAI roomId={room.id} /><TienIchGIS phong={room} /></>} />
+              renderAnalysis={room => <>
+                <Suspense fallback={<p role="status">Đang tải phần giải thích giá…</p>}>
+                  <PriceExplanation room={room} api={API} />
+                </Suspense>
+                {room.status === 'da_duyet' && <TienIchGIS phong={room} />}
+              </>} />
           </Suspense>
         ) : (
         <main className="rental-directory" id="danh-sach">
           <header className="rental-intro">
-            <p className="rental-breadcrumb"><a href="#trang-chu">Trang chủ</a><span aria-hidden="true">/</span>Hà Nội</p>
-            <h1>Phòng trọ cho thuê tại Hà Nội</h1>
-            <p>Chọn khu vực, khoảng giá và diện tích để tìm phòng phù hợp.</p>
+            <p className="rental-breadcrumb"><a href="#trang-chu">Trang chủ</a><span aria-hidden="true">/</span>Tìm phòng trọ</p>
+            <h1>Tìm phòng trọ phù hợp với bạn</h1>
+            <p>Khám phá tin đăng và dữ liệu tham khảo theo khu vực, giá thuê và diện tích.</p>
+            <label className="rental-city-picker">
+              <span className="rental-city-picker-icon" aria-hidden="true">⌖</span>
+              <span className="rental-city-picker-content">
+                <span className="rental-city-picker-label">Khu vực đang xem</span>
+                <select aria-label="Chọn thành phố" value={thanhPho} onChange={(event) => {
+                setThanhPho(event.target.value)
+                setTuKhoa('')
+                setKhuVuc('')
+                setKhoangGia('all')
+                setKhoangDienTich('all')
+                setTamVungLoc(null)
+                setTamDaQuet(null)
+                setDangChonTam(false)
+                setTrangHienTai(1)
+                window.history.replaceState(null, '', duongDanThanhPho(event.target.value))
+              }}>
+                <option value="all">Cả 3 thành phố</option>
+                {Object.entries(THANH_PHO).map(([code, city]) => <option key={code} value={code}>{city.ten}</option>)}
+                </select>
+              </span>
+              <span className="rental-city-picker-chevron" aria-hidden="true">⌄</span>
+            </label>
+            <p style={{ marginTop: 10, padding: 10, borderRadius: 8, background: '#fff7ed', color: '#7c4a03', fontSize: 13 }}>
+              Bộ dữ liệu gồm 5.000 tin thuê lịch sử tại 3 thành phố để tham khảo, học tập và phân tích; đây không phải tin còn phòng hoặc giá thuê hiện tại.
+            </p>
           </header>
 
           <aside className="directory-sidebar">
@@ -2173,43 +2345,39 @@ function TrangTimPhong() {
             )}
 
             {/* BẢN ĐỒ WEBGIS: dùng cùng danh sách phòng đã lọc với các thẻ phòng. */}
-            <section className="directory-panel directory-map" id="ban-do" data-drawing={dangVeVung || undefined}>
+            <section className="directory-panel directory-map" id="ban-do" data-picking-center={dangChonTam || undefined}>
               <div style={{ padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                 <div>
                   <h2 style={{ margin: '0 0 5px', fontSize: 21 }}>📍 Bản đồ tìm phòng trọ</h2>
-                  <p style={{ margin: 0, color: '#64748b', fontSize: 14 }}>
-                    {phongTrenBanDo.length} / {danhSachPhong.length} phòng có tọa độ trong kết quả tìm kiếm
+                  <p className="rental-map-summary" role="status" data-within-radius={Boolean(tamVungLoc) || undefined}
+                    data-map-error={Boolean(tamVungLoc && loiDanhSach) || undefined}>
+                    {tamVungLoc ? thongBaoVung : `${phongTrenBanDo.length} / ${danhSachPhong.length} phòng có tọa độ trong kết quả tìm kiếm`}
                   </p>
                 </div>
-                <button type="button" className="rental-map-toggle" aria-expanded={showMap} onClick={() => setShowMap((prev) => !prev)}>
+                <button type="button" className="rental-map-toggle" aria-expanded={showMap} onClick={() => {
+                  setShowMap(!showMap)
+                  if (showMap) setDangChonTam(false)
+                }}>
                   {showMap ? 'Ẩn bản đồ' : 'Hiện bản đồ'}
                 </button>
               </div>
               {showMap && (
                 <>
                   <div style={{ padding: '0 20px 14px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <button type="button" style={{ ...styles.button, background: dangVeVung ? '#b45309' : '#2563eb' }}
-                      onClick={() => { setDangVeVung(true); setDinhDangVe([]); setVungDaChot(null); setTrangPolygon(1) }}>
-                      {dangVeVung ? 'Đang vẽ: bấm trên bản đồ' : '✏️ Vẽ vùng lọc phòng'}
+                    <button type="button" style={{ ...styles.button, background: dangChonTam ? '#b45309' : '#2563eb' }}
+                      onClick={() => setDangChonTam((prev) => !prev)}>
+                      {dangChonTam ? 'Hủy chọn vị trí' : tamVungLoc ? 'Đổi vị trí' : 'Lọc bán kính 5 km'}
                     </button>
-                    {dangVeVung && <button type="button" style={{ ...styles.button, background: '#15803d' }}
-                      disabled={dinhDangVe.length < 3}
-                      onClick={() => { setVungDaChot([...dinhDangVe]); setDangVeVung(false); setTrangPolygon(1) }}>
-                      Hoàn tất vùng ({dinhDangVe.length} đỉnh)
-                    </button>}
-                    {(dangVeVung || vungDaChot) && <button type="button" style={{ ...styles.button, background: '#64748b' }} onClick={xoaVung}>Xóa vùng</button>}
-                    <span role="status" style={{ fontSize: 13, color: loiPostGIS ? '#b91c1c' : '#475569' }}>
-                      {dangVeVung ? 'Nhấp ít nhất 3 điểm trên bản đồ, rồi chọn Hoàn tất vùng.' :
-                        vungDaChot ? (dangLocPostGIS ? 'Đang truy vấn PostGIS...' : loiPostGIS ? `Lỗi PostGIS: ${loiPostGIS}` : `PostGIS ST_Covers: ${tongKetQua} phòng trong đa giác.`) : 'Chọn ghim để xem phòng hoặc chọn cụm số để phóng to.'}
+                    {tamVungLoc && <button type="button" style={{ ...styles.button, background: '#64748b' }} onClick={xoaVung}>Xóa vùng</button>}
+                    <span role="status" style={{ fontSize: 13, color: '#475569' }}>
+                      {dangChonTam ? 'Bấm một điểm trên bản đồ để chọn tâm vùng lọc.'
+                        : !dangQuetVung && 'Chọn ghim để xem phòng hoặc chọn cụm số để phóng to.'}
                     </span>
                   </div>
-                  <MapContainer center={HA_NOI} zoom={10} scrollWheelZoom={false}
+                  <MapContainer key={thanhPho} center={khuVucThanhPho.tam} zoom={thanhPho === 'all' ? 5 : 10} scrollWheelZoom={false}
                     style={{ height: 420, width: '100%', zIndex: 0 }}>
                     <TileLayer attribution={ESRI_ATTRIBUTION} url={ESRI_TILES} maxZoom={19} />
-                    <VeVungTrenBanDo dangVe={dangVeVung} onThemDinh={themDinhVung} />
-                    {dangVeVung && dinhDangVe.length >= 2 && <Polyline positions={dinhDangVe} pathOptions={{ color: '#f59e0b', weight: 3 }} />}
-                    {dangVeVung && dinhDangVe.map((point, index) => <Marker key={`dinh-${index}`} position={point} icon={L.divIcon({ className: 'polygon-vertex', html: '<span style="display:block;width:12px;height:12px;border-radius:50%;background:#f59e0b;border:2px solid white"></span>', iconSize: [16, 16] })} />)}
-                    {vungDaChot && <Polygon positions={vungDaChot} pathOptions={{ color: '#2563eb', fillColor: '#60a5fa', fillOpacity: 0.16, weight: 3 }} />}
+                    <VungLocTrenBanDo dangChon={dangChonTam} dangQuet={dangQuetVung} tam={tamVungLoc} onChonTam={chonTamVung} />
                     <Suspense fallback={null}>
                       <CumGhimPhong>
                         {phongTrenBanDo.map((phong) => (
@@ -2218,7 +2386,7 @@ function TrangTimPhong() {
                       </CumGhimPhong>
                     </Suspense>
                   </MapContainer>
-                  {phongTrenBanDo.length === 0 && (
+                  {!tamVungLoc && !dangTaiPhong && !loiTaiPhong && phongTrenBanDo.length === 0 && (
                     <p style={{ margin: 0, padding: 14, color: '#92400e', background: '#fffbeb' }}>
                       Chưa có phòng nào trong kết quả tìm kiếm được gắn tọa độ. Bản đồ vẫn hoạt động; các phòng cũ cần cập nhật vĩ độ và kinh độ để hiện điểm đánh dấu.
                     </p>
@@ -2233,7 +2401,7 @@ function TrangTimPhong() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                   <div>
                     <h2 style={{ margin: '0 0 6px' }}>📊 Thống kê phòng trọ Tronhanh123</h2>
-                    <p style={{ margin: 0, color: '#64748b', fontSize: 13 }}>Chỉ tính các tin đã duyệt trên website; không đại diện toàn bộ thị trường Hà Nội.</p>
+                    <p style={{ margin: 0, color: '#64748b', fontSize: 13 }}>Tổng hợp tin tham khảo và tin người dùng đã duyệt tại {khuVucThanhPho.ten}; tin tham khảo không phải giá thuê hiện tại.</p>
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button type="button" style={styles.button} onClick={taiThongKe} disabled={statsLoading}>↻ Cập nhật</button>
@@ -2325,17 +2493,17 @@ function TrangTimPhong() {
                 <p>Đang tải danh sách phòng trọ...</p>
               )}
 
-              {!dangTaiPhong && !loiTaiPhong && !dangTaiTrang && !loiTaiTrang && (
+              {!dangTaiPhong && !loiTaiPhong && !dangTaiDanhSach && !loiDanhSach && (
                 <p role="status" style={{ margin: '8px 0 16px', color: '#475569', fontSize: 14 }}>
                   {dangLoc
                     ? `${DINH_DANG_SO.format(tongKetQua)} phòng phù hợp với bộ lọc`
                     : `${DINH_DANG_SO.format(tongKetQua)} tin trong danh sách`}
                 </p>
               )}
-              {loiTaiTrang && <p role="alert" style={{ color: "#dc2626" }}>{loiTaiTrang}</p>}
-              {dangTaiTrang && <p>Đang tải trang phòng trọ...</p>}
+              {loiDanhSach && <p role="alert" style={{ color: '#dc2626' }}>{loiDanhSach}</p>}
+              {!dangTaiPhong && dangTaiDanhSach && <p>{tamVungLoc ? 'Đang tải phòng trong vùng lọc…' : 'Đang tải trang phòng trọ…'}</p>}
               <div className="room-grid">
-                {!dangTaiTrang && !loiTaiTrang && phongTrangHienTai.length > 0 ? (
+                {!dangTaiDanhSach && !loiDanhSach && phongTrangHienTai.length > 0 ? (
                   phongTrangHienTai.map((phong) => {
                     const danhSachAnh = layAnhPhong(phong)
                     const anhDau = danhSachAnh[0]
@@ -2363,7 +2531,7 @@ function TrangTimPhong() {
                             {(!anhDau || anhBiLoi) && <span className="image-label">Ảnh minh họa</span>}
                           </a>
 
-                          <button
+                          {!phong.historic_rental && <button
                             className={`favorite-button ${
                               daLuu.includes(phong.id) ? 'saved' : ''
                             }`}
@@ -2373,11 +2541,12 @@ function TrangTimPhong() {
                             onClick={() => toggleLuu(phong.id)}
                           >
                             {daLuu.includes(phong.id) ? '♥' : '♡'}
-                          </button>
+                          </button>}
                         </div>
 
                         <div className="room-info">
                           <h3><a className="room-title-action" href={duongDanPhong(phong.id)}>{phong.title}</a></h3>
+                          {phong.historic_rental && <span style={{ display: 'inline-block', margin: '0 0 8px', padding: '3px 8px', borderRadius: 999, background: '#fff7ed', color: '#9a3412', fontSize: 12 }}>Tin tham khảo · dữ liệu lịch sử</span>}
                           <div className="room-details">
                             <strong>{giaTrieu(phong.price)}</strong>
                             <span>{phong.area} m²</span>
@@ -2397,17 +2566,20 @@ function TrangTimPhong() {
                     )
                   })
                 ) : (
-                  !dangTaiPhong && !dangTaiTrang && !loiTaiTrang && (
+                  !dangTaiPhong && !loiTaiPhong && !dangTaiDanhSach && !loiDanhSach && (
                     <div className="no-result">
                       <strong>Không tìm thấy phòng trọ phù hợp.</strong>
-                      <p style={{ margin: '10px 0' }}>Hãy thử thay đổi từ khóa, khu vực, mức giá hoặc diện tích.</p>
+                      <p style={{ margin: '10px 0' }}>
+                        {tamVungLoc ? 'Hãy thử đổi vị trí trên bản đồ hoặc điều chỉnh bộ lọc tìm kiếm.'
+                          : 'Hãy thử thay đổi từ khóa, khu vực, mức giá hoặc diện tích.'}
+                      </p>
                       {dangLoc && <button type="button" style={styles.button} onClick={xoaBoLoc}>Xóa tất cả bộ lọc</button>}
                     </div>
                   )
                 )}
               </div>
 
-              {!dangTaiPhong && !dangTaiTrang && !loiTaiPhong && !loiTaiTrang && tongKetQua > 0 && (
+              {!dangTaiPhong && !dangTaiDanhSach && !loiTaiPhong && !loiDanhSach && tongKetQua > 0 && (
                 <nav aria-label="Phân trang phòng trọ" style={{ marginTop: 24, padding: '20px 12px', borderTop: '1px solid #e2e8f0', width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, clear: 'both' }}>
                   <p style={{ margin: 0, color: '#64748b', fontSize: 14 }}>
                     Hiển thị {(trangDangXem - 1) * SO_PHONG_MOI_TRANG + 1}–{Math.min(trangDangXem * SO_PHONG_MOI_TRANG, tongKetQua)} / {tongKetQua} phòng · Trang {trangDangXem}/{tongSoTrang}
@@ -3316,39 +3488,12 @@ function TrangTimPhong() {
 
       {(!nguoiDung || ['nguoi_thue', 'chu_tro', 'quan_tri'].includes(nguoiDung.role)) && (
         <Suspense fallback={null}>
-          <SupportChat key={nguoiDung?.id ?? 'guest'} open={Boolean(nguoiDung && showSupportChat)}
+          <SupportChat key={nguoiDung?.id ?? 'guest'} openChannel={nguoiDung ? openChat : null}
             signedIn={Boolean(nguoiDung)} isAdmin={nguoiDung?.role === 'quan_tri'}
-            onOpen={moChatHoTro} onClose={() => setShowSupportChat(false)} />
+            onOpen={moChatHoTro} onClose={() => setOpenChat(null)} />
         </Suspense>
       )}
 
-            {/* DASHBOARD_AI_BUOC_87 */}
-      {nguoiDung?.role === 'quan_tri' && (
-      <button
-        type="button"
-        onClick={() => setShowDashboardAI(true)}
-        style={{
-          position: 'fixed',
-          right: 22,
-          bottom: 22,
-          zIndex: 9000,
-          background: '#2563eb',
-          color: '#fff',
-          border: 0,
-          borderRadius: 30,
-          padding: '14px 20px',
-          fontWeight: 700,
-          cursor: 'pointer',
-          boxShadow: '0 8px 25px rgba(37,99,235,.3)',
-        }}
-      >
-        📊 Trung tâm phân tích
-      </button>
-      )}
-
-      {showDashboardAI && nguoiDung?.role === 'quan_tri' && (
-        <DashboardAI onClose={() => setShowDashboardAI(false)} />
-      )}
       {/* THÔNG BÁO CỦA ỨNG DỤNG */}
       {appNotice && (
         <div role="alert" style={{ position: 'fixed', top: 22, right: 22, zIndex: 20010,
@@ -3385,6 +3530,9 @@ function TrangTimPhong() {
 }
 
 export default function App() {
+  if (/^\/du-lieu-thue\/?$/.test(window.location.pathname)) {
+    return <Suspense fallback={<p role="status">Đang mở Trung tâm phân tích…</p>}><DashboardAI /></Suspense>
+  }
   return window.location.pathname === '/gis-analysis' ? <GISAnalysis /> : <TrangTimPhong />
 }
 

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from database.connection import ket_noi_db
-from backend.routers.admin import kiem_tra_admin
+from backend.routers.auth import kiem_tra_tai_khoan
 from backend.ml_advanced.housing_pipeline_v2 import FEATURES, NUMERIC_FEATURES, OUTPUT
 from functools import lru_cache
 import pandas as pd
@@ -8,12 +8,12 @@ import numpy as np
 import json
 import joblib
 
-router = APIRouter(prefix='/api/housing-ai-v2', dependencies=[Depends(kiem_tra_admin)])
+router = APIRouter(prefix='/api/housing-ai-v2', dependencies=[Depends(kiem_tra_tai_khoan)])
 public_router = APIRouter(prefix='/api/housing-ai-v2')
 MODELS = OUTPUT.parent / 'models'
 
-def records(path):
-    return json.loads(pd.read_csv(path).to_json(orient='records', force_ascii=False))
+def records(path, *, usecols=None):
+    return json.loads(pd.read_csv(path, usecols=usecols).to_json(orient='records', force_ascii=False))
 
 def read(name):
     return json.loads((OUTPUT/name).read_text(encoding='utf-8-sig'))
@@ -62,8 +62,30 @@ def room(rid):
         conn.close()
 
 @router.get('/dashboard')
-def dashboard():
-    return dict(summary=read('training_summary.json'), comparison=[r for r in records(OUTPUT/'model_comparison.csv')+records(MODELS/'gwr_comparison.csv') if r['model'] in ('XGBoost','LightGBM','CatBoost','Stacking','GWR')], folds=records(OUTPUT/'fold_metrics.csv')+records(MODELS/'gwr_fold_metrics.csv'), weights=records(OUTPUT/'stacking_weights.csv'), anomalies=records(OUTPUT/'anomalies.csv'), rooms=records(OUTPUT/'dataset_1000.csv'))
+def dashboard(user: dict = Depends(kiem_tra_tai_khoan)):
+    comparison = records(OUTPUT / 'model_comparison.csv') + records(MODELS / 'gwr_comparison.csv')
+    room_columns = None if user['role'] == 'quan_tri' else ['room_id', 'district']
+    return {
+        'summary': read('training_summary.json'),
+        'comparison': [row for row in comparison if row['model'] in ('XGBoost', 'LightGBM', 'CatBoost', 'Stacking', 'GWR')],
+        'folds': records(OUTPUT / 'fold_metrics.csv') + records(MODELS / 'gwr_fold_metrics.csv'),
+        'weights': records(OUTPUT / 'stacking_weights.csv'),
+        'anomalies': records(OUTPUT / 'anomalies.csv'),
+        'rooms': records(OUTPUT / 'dataset_1000.csv', usecols=room_columns),
+    }
+
+@public_router.get('/public-dashboard')
+def public_dashboard():
+    """Read-only model results for the public room detail explanation."""
+    comparison = records(OUTPUT / 'model_comparison.csv') + records(MODELS / 'gwr_comparison.csv')
+    return {
+        'summary': read('training_summary.json'),
+        'comparison': [row for row in comparison if row['model'] in ('XGBoost', 'LightGBM', 'CatBoost', 'Stacking', 'GWR')],
+        'folds': records(OUTPUT / 'fold_metrics.csv') + records(MODELS / 'gwr_fold_metrics.csv'),
+        'weights': records(OUTPUT / 'stacking_weights.csv'),
+        'anomalies': records(OUTPUT / 'anomalies.csv'),
+        'rooms': records(OUTPUT / 'dataset_1000.csv', usecols=['room_id', 'district']),
+    }
 
 @public_router.get('/rooms/{rid}/predict')
 def prediction(rid:int):

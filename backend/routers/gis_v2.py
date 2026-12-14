@@ -1,7 +1,7 @@
 import json
-import subprocess
 
 from fastapi import APIRouter, HTTPException, Query
+from database.connection import ket_noi_db
 
 router = APIRouter(
     prefix="/api/gis-v2",
@@ -10,43 +10,31 @@ router = APIRouter(
 
 
 def query_json(sql):
-    try:
-        result = subprocess.run(
-            [
-                "docker", "exec",
-                "-e", "PGCLIENTENCODING=UTF8",
-                "postgres_db",
-                "psql",
-                "-X", "-q", "-t", "-A",
-                "-v", "ON_ERROR_STOP=1",
-                "-U", "postgres",
-                "-d", "tronhanh123",
-                "-c", sql
-            ],
-            capture_output=True,
-            timeout=30
-        )
-
-        if result.returncode != 0:
-            error = result.stderr.decode(
-                "utf-8", errors="replace"
-            )
-            print("GIS SQL ERROR:", error)
-            raise HTTPException(
-                status_code=500,
-                detail="GIS SQL error"
-            )
-
-        return json.loads(
-            result.stdout.decode("utf-8").strip()
-            or "null"
-        )
-
-    except subprocess.TimeoutExpired:
+    conn = ket_noi_db()
+    if conn is None:
         raise HTTPException(
             status_code=503,
-            detail="GIS database timeout"
+            detail="Không kết nối được cơ sở dữ liệu GIS."
         )
+
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(sql)
+            row = cursor.fetchone()
+        if row is None or row[0] is None:
+            return None
+        value = row[0]
+        return json.loads(value) if isinstance(value, str) else value
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print("GIS SQL ERROR:", repr(exc), flush=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Không truy vấn được dữ liệu tiện ích GIS."
+        ) from exc
+    finally:
+        conn.close()
 
 
 def get_room(room_id):

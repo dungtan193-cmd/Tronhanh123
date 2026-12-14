@@ -1,17 +1,20 @@
 from contextlib import closing
 from functools import lru_cache
 from hashlib import sha256
+import logging
 from pathlib import Path
 import re
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from psycopg2.extras import RealDictCursor
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from psycopg2.extras import Json, RealDictCursor
 from pydantic import BaseModel, PositiveInt, StringConstraints, field_validator
 
 from backend.routers.admin import kiem_tra_admin
 from backend.routers.auth import kiem_tra_tai_khoan
+from backend.services.support_bot import FALLBACK, danh_sach_huong_dan, nhac_chu_de, tra_cuu_theo_bo_loc, tra_loi
+from backend.services.support_openai import api_key, goi_openai
 from database.connection import ket_noi_db
 
 
@@ -19,6 +22,7 @@ router = APIRouter(prefix="/api/support-chat", tags=["Chat hỗ trợ"])
 admin_router = APIRouter(prefix="/admin", dependencies=[Depends(kiem_tra_admin)])
 LEGACY_COOKIE = "tronhanh_support"
 CHAT_SCHEMA = Path(__file__).resolve().parents[1] / "sql" / "chat_ho_tro.sql"
+logger = logging.getLogger(__name__)
 
 
 class LienHe(BaseModel):
@@ -90,8 +94,8 @@ SignedInUser = Annotated[dict, Depends(kiem_tra_tai_khoan)]
 AdminId = Annotated[int, Depends(kiem_tra_admin)]
 
 
-def tim_phien_chat(cursor, user_id):
-    cursor.execute("SELECT id FROM support_conversations WHERE user_id = %s", (user_id,))
+def tim_phien_chat(cursor, user_id, channel="support"):
+    cursor.execute("SELECT id FROM support_conversations WHERE user_id = %s AND channel = %s", (user_id, channel))
     row = cursor.fetchone()
     return row["id"] if row else None
 
@@ -102,7 +106,7 @@ def tim_chat_cu(cursor, request):
         return None
     cursor.execute("""
         SELECT id, phone, email FROM support_conversations
-        WHERE token_hash = %s AND user_id IS NULL
+        WHERE token_hash = %s AND user_id IS NULL AND channel = 'support'
     """, (sha256(token.encode("utf-8")).hexdigest(),))
     return cursor.fetchone()
 
@@ -127,7 +131,7 @@ def lien_ket_chat_cu(cursor, legacy_id, user_id):
     cursor.execute("SELECT id FROM users WHERE id = %s FOR NO KEY UPDATE", (user_id,))
     cursor.execute("""
         SELECT updated_at FROM support_conversations
-        WHERE id = %s AND user_id IS NULL AND token_hash IS NOT NULL
+        WHERE id = %s AND user_id IS NULL AND token_hash IS NOT NULL AND channel = 'support'
         FOR UPDATE
     """, (legacy_id,))
     previous = cursor.fetchone()
@@ -147,40 +151,48 @@ def lien_ket_chat_cu(cursor, legacy_id, user_id):
     return current_id
 
 
-def doc_tin_nhan(cursor, conversation_id):
+def doc_tin_nhan(cursor, conversation_id, partner):
     cursor.execute("""
-        SELECT id, sender, body, created_at
+        SELECT id, sender, body, links, created_at
         FROM support_messages
-        WHERE conversation_id = %s
+        WHERE conversation_id = %s AND sender IN ('visitor', %s)
         ORDER BY id DESC
         LIMIT 100
-    """, (conversation_id,))
+    """, (conversation_id, partner))
     return {"active": True, "messages": list(reversed(cursor.fetchall()))}
 
 
-def luu_tin_nhan(cursor, conversation_id, sender, body):
+def chen_tin_nhan(cursor, conversation_id, sender, body, links=None):
+    cursor.execute("""
+        INSERT INTO support_messages (conversation_id, sender, body, links)
+        VALUES (%s, %s, %s, %s)
+        RETURNING id
+    """, (conversation_id, sender, body, Json(links or [])))
+    return cursor.fetchone()["id"]
+
+
+def kiem_tra_phien_ho_tro(cursor, conversation_id):
+    cursor.execute("SELECT id FROM support_conversations WHERE id = %s AND channel = 'support'", (conversation_id,))
+    if not cursor.fetchone():
+        raise HTTPException(404, "Cuộc trò chuyện không còn tồn tại.")
+
+
+def luu_tin_nhan(cursor, conversation_id, sender, body, channel="support"):
     cursor.execute("""
         UPDATE support_conversations SET updated_at = NOW()
-        WHERE id = %s AND user_id IS NOT NULL
-    """, (conversation_id,))
+        WHERE id = %s AND user_id IS NOT NULL AND channel = %s
+    """, (conversation_id, channel))
     if cursor.rowcount == 0:
-        cursor.execute("SELECT id FROM support_conversations WHERE id = %s", (conversation_id,))
-        if cursor.fetchone():
-            raise HTTPException(409, "Khách cần đăng nhập và khôi phục cuộc chat cũ để nhận phản hồi.")
-        raise HTTPException(404, "Cuộc trò chuyện không còn tồn tại.")
-    cursor.execute("""
-        INSERT INTO support_messages (conversation_id, sender, body)
-        VALUES (%s, %s, %s)
-    """, (conversation_id, sender, body))
-    return {"success": True}
+        kiem_tra_phien_ho_tro(cursor, conversation_id)
+        raise HTTPException(409, "Khách cần đăng nhập và khôi phục cuộc chat cũ để nhận phản hồi.")
+    return chen_tin_nhan(cursor, conversation_id, sender, body)
 
 
 def cap_nhat_da_doc(cursor, conversation_id, user_id, message_id):
     cursor.execute("""
         INSERT INTO support_chat_reads (conversation_id, user_id, last_message_id)
-        SELECT conversation_id, %s, MAX(id) FROM support_messages
-        WHERE conversation_id = %s AND id <= %s
-        GROUP BY conversation_id
+        SELECT conversation_id, %s, id FROM support_messages
+        WHERE conversation_id = %s AND id = %s
         ON CONFLICT (conversation_id, user_id) DO UPDATE
         SET last_message_id = EXCLUDED.last_message_id
         WHERE support_chat_reads.last_message_id < EXCLUDED.last_message_id
@@ -188,19 +200,24 @@ def cap_nhat_da_doc(cursor, conversation_id, user_id, message_id):
     return {"success": True}
 
 
-@router.get("/unread")
-def so_tin_chua_doc(user: SignedInUser, cursor: ChatCursor):
-    is_admin = user["role"] == "quan_tri"
+def dem_tin_chua_doc(cursor, user_id, channel, sender, admin_inbox=False):
     cursor.execute("""
         SELECT COUNT(*) AS unread
         FROM support_messages AS message
         JOIN support_conversations AS conversation ON conversation.id = message.conversation_id
         LEFT JOIN support_chat_reads AS read_mark
           ON read_mark.conversation_id = conversation.id AND read_mark.user_id = %s
-        WHERE message.sender = %s AND (%s OR conversation.user_id = %s)
+        WHERE conversation.channel = %s AND message.sender = %s
+          AND (%s OR conversation.user_id = %s)
           AND message.id > COALESCE(read_mark.last_message_id, 0)
-    """, (user["id"], "visitor" if is_admin else "support", is_admin, user["id"]))
+    """, (user_id, channel, sender, admin_inbox, user_id))
     return cursor.fetchone()
+
+
+@router.get("/unread")
+def so_tin_chua_doc(user: SignedInUser, cursor: ChatCursor):
+    is_admin = user["role"] == "quan_tri"
+    return dem_tin_chua_doc(cursor, user["id"], "support", "visitor" if is_admin else "support", is_admin)
 
 
 @router.post("/start")
@@ -226,11 +243,12 @@ def tin_nhan_khach(request: Request, user: ChatUser, cursor: ChatCursor):
         legacy = None
 
     conversation_id = tim_phien_chat(cursor, user["id"])
+    options = {"can_recover": legacy is not None}
     if conversation_id is None:
-        return {"active": False, "messages": [], "contact": {
+        return {**options, "active": False, "messages": [], "contact": {
             "name": user.get("full_name"), "phone": user.get("phone"), "email": user.get("email"),
-        }, "can_recover": legacy is not None}
-    return {**doc_tin_nhan(cursor, conversation_id), "can_recover": legacy is not None}
+        }}
+    return {**doc_tin_nhan(cursor, conversation_id, "support"), **options}
 
 
 @router.post("/recover")
@@ -248,7 +266,8 @@ def khach_gui_tin(message: TinNhan, user: ChatUser, cursor: ChatCursor):
     conversation_id = tim_phien_chat(cursor, user["id"])
     if conversation_id is None:
         raise HTTPException(409, "Vui lòng bắt đầu cuộc trò chuyện trước khi gửi tin.")
-    return luu_tin_nhan(cursor, conversation_id, "visitor", message.body)
+    luu_tin_nhan(cursor, conversation_id, "visitor", message.body)
+    return {"success": True}
 
 
 @router.post("/read")
@@ -257,6 +276,93 @@ def khach_danh_dau_da_doc(read: DaDocDen, user: ChatUser, cursor: ChatCursor):
     if conversation_id is None:
         raise HTTPException(404, "Chưa có cuộc trò chuyện.")
     return cap_nhat_da_doc(cursor, conversation_id, user["id"], read.message_id)
+
+
+def tra_loi_cuc_bo(cursor, conversation_id, body):
+    cursor.execute("SAVEPOINT support_bot_reply")
+    try:
+        answer, links = tra_loi(cursor, body)
+        chen_tin_nhan(cursor, conversation_id, "bot", answer, links)
+    except Exception:
+        cursor.execute("ROLLBACK TO SAVEPOINT support_bot_reply")
+        logger.exception("Không tạo được câu trả lời tự động cho chat hỗ trợ")
+    finally:
+        cursor.execute("RELEASE SAVEPOINT support_bot_reply")
+
+
+def tra_loi_qua_openai(conversation_id, user_id, history):
+    try:
+        result = goi_openai(history)
+        with closing(ket_noi_chat()) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute("""
+                SELECT id FROM support_conversations
+                WHERE id = %s AND user_id = %s AND channel = 'ai'
+                FOR KEY SHARE
+            """, (conversation_id, user_id))
+            if not cursor.fetchone():
+                return
+            if result is None:
+                tra_loi_cuc_bo(cursor, conversation_id, history[-1]["body"])
+                return
+
+            if result.intent == "out_of_scope":
+                answer, links = nhac_chu_de(), []
+            elif result.intent == "search" and result.search is not None:
+                answer, links = tra_cuu_theo_bo_loc(cursor, result.search)
+            elif result.intent == "guide":
+                guide = danh_sach_huong_dan().get(result.guide_id)
+                answer, links = (guide["answer"] if guide else FALLBACK), []
+            else:
+                answer, links = FALLBACK, []
+            chen_tin_nhan(cursor, conversation_id, "bot", answer, links)
+    except Exception:
+        logger.exception("Không lưu được câu trả lời tự động cho chat hỗ trợ")
+
+
+@router.get("/ai/messages")
+def tin_nhan_ai(user: ChatUser, cursor: ChatCursor):
+    conversation_id = tim_phien_chat(cursor, user["id"], "ai")
+    thread = doc_tin_nhan(cursor, conversation_id, "bot") if conversation_id else {"active": True, "messages": []}
+    return {**thread, "uses_openai": bool(api_key())}
+
+
+@router.post("/ai/messages")
+def khach_hoi_ai(message: TinNhan, background_tasks: BackgroundTasks, user: ChatUser, cursor: ChatCursor):
+    conversation_id = tim_phien_chat(cursor, user["id"], "ai")
+    if conversation_id is None:
+        cursor.execute("""
+            INSERT INTO support_conversations (id, user_id, name, phone, channel)
+            VALUES (%s, %s, '', '', 'ai')
+            ON CONFLICT (user_id, channel) DO NOTHING
+        """, (str(uuid4()), user["id"]))
+        conversation_id = tim_phien_chat(cursor, user["id"], "ai")
+
+    message_id = luu_tin_nhan(cursor, conversation_id, "visitor", message.body, "ai")
+    if api_key():
+        cursor.execute("""
+            SELECT sender, body FROM support_messages
+            WHERE conversation_id = %s AND id <= %s AND sender IN ('visitor', 'bot')
+              AND id >= (SELECT MIN(id) FROM support_messages WHERE conversation_id = %s AND sender = 'visitor')
+            ORDER BY id DESC LIMIT 6
+        """, (conversation_id, message_id, conversation_id))
+        history = list(reversed(cursor.fetchall()))
+        background_tasks.add_task(tra_loi_qua_openai, conversation_id, user["id"], history)
+    else:
+        tra_loi_cuc_bo(cursor, conversation_id, message.body)
+    return {"success": True}
+
+
+@router.post("/ai/read")
+def danh_dau_ai_da_doc(read: DaDocDen, user: ChatUser, cursor: ChatCursor):
+    conversation_id = tim_phien_chat(cursor, user["id"], "ai")
+    if conversation_id is None:
+        raise HTTPException(404, "Chưa có cuộc trò chuyện.")
+    return cap_nhat_da_doc(cursor, conversation_id, user["id"], read.message_id)
+
+
+@router.get("/ai/unread")
+def so_tin_ai_chua_doc(user: ChatUser, cursor: ChatCursor):
+    return dem_tin_chua_doc(cursor, user["id"], "ai", "bot")
 
 
 @admin_router.get("/conversations")
@@ -269,8 +375,8 @@ def danh_sach_chat(admin_id: AdminId, cursor: ChatCursor):
         FROM support_conversations AS conversation
         LEFT JOIN support_chat_reads AS read_mark
           ON read_mark.conversation_id = conversation.id AND read_mark.user_id = %s
-        WHERE EXISTS (
-            SELECT 1 FROM support_messages WHERE conversation_id = conversation.id
+        WHERE conversation.channel = 'support' AND EXISTS (
+            SELECT 1 FROM support_messages WHERE conversation_id = conversation.id AND sender IN ('visitor', 'support')
         )
         ORDER BY updated_at DESC
         LIMIT 100
@@ -280,16 +386,19 @@ def danh_sach_chat(admin_id: AdminId, cursor: ChatCursor):
 
 @admin_router.get("/conversations/{conversation_id}/messages")
 def admin_doc_tin(conversation_id: UUID, cursor: ChatCursor):
-    return doc_tin_nhan(cursor, str(conversation_id))
+    kiem_tra_phien_ho_tro(cursor, str(conversation_id))
+    return doc_tin_nhan(cursor, str(conversation_id), "support")
 
 
 @admin_router.post("/conversations/{conversation_id}/messages")
 def admin_tra_loi(conversation_id: UUID, message: TinNhan, cursor: ChatCursor):
-    return luu_tin_nhan(cursor, str(conversation_id), "support", message.body)
+    luu_tin_nhan(cursor, str(conversation_id), "support", message.body)
+    return {"success": True}
 
 
 @admin_router.post("/conversations/{conversation_id}/read")
 def admin_danh_dau_da_doc(conversation_id: UUID, read: DaDocDen, admin_id: AdminId, cursor: ChatCursor):
+    kiem_tra_phien_ho_tro(cursor, str(conversation_id))
     return cap_nhat_da_doc(cursor, str(conversation_id), admin_id, read.message_id)
 
 

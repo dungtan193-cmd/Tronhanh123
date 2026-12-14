@@ -3,7 +3,6 @@ import './RoomDetailPage.css'
 
 const VI_NUMBER = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 })
 const VI_DATE = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium' })
-
 async function readRoom(url, signal) {
   const response = await fetch(url, { credentials: 'include', cache: 'no-store', signal })
   const result = await response.json().catch(() => ({}))
@@ -105,7 +104,7 @@ function RoomContact({ room, url, onSave, saved, saving }) {
 
   return (
     <aside className="room-detail-contact" aria-labelledby="room-contact-title">
-      <header><h2 id="room-contact-title">Liên hệ người đăng</h2></header>
+      <header><h2 id="room-contact-title">{room.is_reference ? 'Thông tin liên hệ' : 'Liên hệ người đăng'}</h2></header>
       <div className="room-detail-contact-body">
         {room.is_reference ? <p>Tin thuộc bộ dữ liệu tham khảo. Chưa có số điện thoại của người cho thuê.</p> : (
           <>
@@ -120,7 +119,7 @@ function RoomContact({ room, url, onSave, saved, saving }) {
           </>
         )}
         {error && <p role="alert" className="room-detail-error">{error}</p>}
-        {room.status === 'da_duyet' && (
+        {room.status === 'da_duyet' && !room.is_reference && (
           <button type="button" className="room-detail-save" aria-pressed={saved} disabled={saving} onClick={onSave}>
             <span aria-hidden="true">{saved ? '♥' : '♡'}</span> {saved ? 'Đã lưu phòng' : 'Lưu phòng'}
           </button>
@@ -133,7 +132,10 @@ function RoomContact({ room, url, onSave, saved, saving }) {
 export default function RoomDetailPage({ api, roomId, mediaUrl, getImages, formatPrice, onSave, saved, saving, renderAnalysis }) {
   const [result, setResult] = useState(null)
   const [version, setVersion] = useState(0)
-  const url = `${api}/api/rooms/${roomId}`
+  const referenceListing = /^(hn|hcm|dn)-\d{5}$/.test(roomId)
+  const url = referenceListing
+    ? `${api}/api/rental-study/listings/${roomId}`
+    : `${api}/api/rooms/${roomId}`
 
   useEffect(() => {
     const controller = new AbortController()
@@ -170,7 +172,7 @@ export default function RoomDetailPage({ api, roomId, mediaUrl, getImages, forma
     <main className="room-detail-page" aria-labelledby="room-detail-title">
       <nav className="room-detail-breadcrumb" aria-label="Đường dẫn tin đăng">
         <a href="/">Trang chủ</a><span aria-hidden="true">/</span>
-        <a href="/#danh-sach">Phòng trọ Hà Nội</a>
+        <a href={`/?city=${room.city || 'hn'}#danh-sach`}>Phòng trọ {room.city_label || 'Hà Nội'}</a>
         {room.district && <><span aria-hidden="true">/</span><span>{room.district}</span></>}
       </nav>
 
@@ -195,7 +197,7 @@ export default function RoomDetailPage({ api, roomId, mediaUrl, getImages, forma
         <p>{room.description || 'Chưa có mô tả chi tiết.'}</p>
       </section>
 
-      {room.status === 'da_duyet' && <div className="room-detail-analysis">{renderAnalysis(room)}</div>}
+      <div className="room-detail-analysis">{renderAnalysis(room)}</div>
     </main>
   )
 }

@@ -1,0 +1,36 @@
+{
+  "dataset": "HOUSING_1000_V1",
+  "model": "Isolation Forest",
+  "n_estimators": 300,
+  "contamination": 0.1,
+  "random_state": 42,
+  "features": [
+    "log_price",
+    "log_area",
+    "log_price_per_m2",
+    "log_district_price_ratio",
+    "floors",
+    "bedrooms",
+    "length",
+    "width"
+  ],
+  "total_samples": 1000,
+  "train_samples": 800,
+  "test_samples": 200,
+  "train_if_anomalies": 80,
+  "test_if_anomalies": 27,
+  "train_needs_review": 117,
+  "test_needs_review": 33,
+  "clean_train_samples": 683,
+  "total_needs_review": 150,
+  "unusually_cheap": 68,
+  "unusually_expensive": 15,
+  "normal_samples": 850,
+  "warning_counts": {
+    "NORMAL": 850,
+    "UNUSUALLY_CHEAP": 68,
+    "ISOLATION_FOREST_ANOMALY": 67,
+    "UNUSUALLY_EXPENSIVE": 15
+  },
+  "price_source": "estimated_from_sale"
+}

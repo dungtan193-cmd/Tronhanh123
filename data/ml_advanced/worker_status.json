@@ -1,0 +1,1 @@
+{"automatic_training": true, "status": "ready", "updated_at": "2026-12-03T13:11:10.491664+00:00", "check_interval_seconds": 30, "version": "20261201_125620_56338853", "fingerprint": "ebcf507cd8718b783ce7fd8d048951d3c96e90550025841c494b562f17394e0c", "trained_at": "2026-12-01T12:56:53.696292+00:00", "total_rooms": 33, "training_rooms": 29, "best_model": "GWR"}

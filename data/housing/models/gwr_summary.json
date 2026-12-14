@@ -1,0 +1,104 @@
+{
+  "dataset": "HOUSING_1000_V1",
+  "model": "GWR",
+  "kernel": "adaptive_bisquare",
+  "crs": "EPSG:32648",
+  "bandwidth": 480.0,
+  "bandwidth_criterion": "AICc",
+  "aicc": 5608.643244315734,
+  "train_r2": 0.4503023882322108,
+  "features": [
+    "area",
+    "center_distance_m",
+    "nearest_university_m",
+    "nearest_metro_m",
+    "total_pois_1km"
+  ],
+  "total_gis_samples": 1000,
+  "train_samples": 800,
+  "test_samples": 200,
+  "unique_train_locations": 518,
+  "unique_test_locations": 168,
+  "shared_train_test_locations": 73,
+  "coefficient_rows": 800,
+  "cv_results": [
+    {
+      "model": "GWR",
+      "evaluation": "GROUP_CV_GIS",
+      "samples": 800,
+      "training_scope": "GIS_800",
+      "MAE": 4727345.35753141,
+      "RMSE": 8671500.339148497,
+      "R2": 0.31590548796810236
+    },
+    {
+      "model": "OLS",
+      "evaluation": "GROUP_CV_GIS",
+      "samples": 800,
+      "training_scope": "GIS_800",
+      "MAE": 5307039.109870607,
+      "RMSE": 9063011.681855628,
+      "R2": 0.2527383489171543
+    }
+  ],
+  "test_results": [
+    {
+      "model": "XGBoost",
+      "evaluation": "HOLDOUT_GIS_TEST",
+      "samples": 200,
+      "training_scope": "FULL_800_PIPELINE",
+      "MAE": 4909696.676875,
+      "RMSE": 9126061.578580203,
+      "R2": 0.5471177291338774
+    },
+    {
+      "model": "Stacking",
+      "evaluation": "HOLDOUT_GIS_TEST",
+      "samples": 200,
+      "training_scope": "FULL_800_PIPELINE",
+      "MAE": 4929786.159483438,
+      "RMSE": 9243496.216868037,
+      "R2": 0.5353873122664785
+    },
+    {
+      "model": "LightGBM",
+      "evaluation": "HOLDOUT_GIS_TEST",
+      "samples": 200,
+      "training_scope": "FULL_800_PIPELINE",
+      "MAE": 5135827.160367456,
+      "RMSE": 9838161.664186647,
+      "R2": 0.4736841617086742
+    },
+    {
+      "model": "GWR",
+      "evaluation": "HOLDOUT_GIS_TEST",
+      "samples": 200,
+      "training_scope": "GIS_800",
+      "MAE": 5266779.506432606,
+      "RMSE": 9382677.264949506,
+      "R2": 0.5212904558596383
+    },
+    {
+      "model": "CatBoost",
+      "evaluation": "HOLDOUT_GIS_TEST",
+      "samples": 200,
+      "training_scope": "FULL_800_PIPELINE",
+      "MAE": 5444287.073845449,
+      "RMSE": 10489130.25519785,
+      "R2": 0.40172964037936043
+    },
+    {
+      "model": "OLS",
+      "evaluation": "HOLDOUT_GIS_TEST",
+      "samples": 200,
+      "training_scope": "GIS_800",
+      "MAE": 6174145.03188257,
+      "RMSE": 11419869.619256528,
+      "R2": 0.2908455687475836
+    }
+  ],
+  "training_seconds": 400.38,
+  "price_source": "estimated_from_sale",
+  "geocode_level": "road_approximate",
+  "evaluation_note": "Group CV separates identical coordinates. Fixed holdout may contain shared locations. GWR and OLS use GIS training data only. Other models use the full training pipeline."
+}

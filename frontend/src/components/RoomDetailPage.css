@@ -110,6 +110,40 @@
 .room-detail-summary { grid-area: summary; }
 .room-detail-description { grid-area: description; }
 .room-detail-analysis { grid-area: analysis; min-width: 0; }
+.room-price-explanation {
+  overflow: hidden;
+  margin-bottom: 18px;
+  border: 1px solid var(--rental-border);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--rental-text, #173b2e);
+  box-shadow: 0 3px 12px rgb(24 58 45 / 6%);
+}
+.room-price-explanation > summary {
+  display: flex;
+  align-items: center;
+  min-height: 58px;
+  padding: 14px 20px;
+  color: var(--rental-green);
+  font-size: 18px;
+  font-weight: 750;
+  cursor: pointer;
+  list-style-position: inside;
+}
+.room-price-explanation[open] > summary { border-bottom: 1px solid var(--rental-border); }
+.price-explanation-content { padding: 16px 20px 20px; }
+.price-explanation-content h3 { margin: 22px 0 10px; font-size: 17px; }
+.price-explanation-source,
+.price-explanation-note { color: var(--rental-muted); font-size: 13px; line-height: 1.6; }
+.price-explanation-error { color: #a92b34; }
+.price-explanation-table-wrap { overflow-x: auto; }
+.price-explanation-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.price-explanation-table th,
+.price-explanation-table td { padding: 10px 12px; border-bottom: 1px solid var(--rental-border); text-align: left; }
+.price-explanation-table th { background: #eef4f0; color: #183d30; }
+.price-effect-up { color: #b42318; font-weight: 650; }
+.price-effect-down { color: #175cd3; font-weight: 650; }
+.price-explanation-content svg { max-height: 620px; }
 .room-detail-state { grid-area: directory; }
 
 .room-detail-summary,

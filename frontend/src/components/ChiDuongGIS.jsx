@@ -6,7 +6,8 @@ export default function ChiDuongGIS({
     roomId,
     poi,
     mode,
-    onResult
+    onResult,
+    historicRental = false,
 }) {
     const map = useMap();
     const [route, setRoute] = useState(null);
@@ -30,7 +31,7 @@ export default function ChiDuongGIS({
         const loadRoute = async () => {
             try {
                 const response = await fetch(
-                    `${api}/api/routing/rooms/${roomId}/pois/${poiId}?mode=${mode}`,
+                    `${api}/api/routing/${historicRental ? "references" : "rooms"}/${roomId}/pois/${poiId}?mode=${mode}`,
                     {
                         signal: controller.signal
                     }

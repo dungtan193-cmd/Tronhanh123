@@ -1,0 +1,4 @@
+﻿model,weight,variant,training_samples
+XGBoost,0.7145742198121593,unfiltered,800
+LightGBM,0.10291929252970795,isolation_filtered,683
+CatBoost,0.2510894961465151,unfiltered,800

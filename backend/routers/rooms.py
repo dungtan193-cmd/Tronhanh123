@@ -154,7 +154,7 @@ def _tai_media_hang_loat(cursor, room_ids):
 
 
 @router.get("")
-def danh_sach_phong():
+def danh_sach_phong(include_reference: bool = True):
     conn = ket_noi_db()
 
     if conn is None:
@@ -166,10 +166,11 @@ def danh_sach_phong():
         cursor.execute("""
             SELECT id, user_id, title, address, district,
                    price, area, description, image, status, created_at, latitude, longitude
-            FROM rooms
+            FROM rooms AS r
             WHERE status = 'da_duyet' AND is_active = TRUE
+              AND (%s OR to_jsonb(r)->>'dataset_batch' IS DISTINCT FROM 'HOUSING_1000_V1')
             ORDER BY created_at DESC
-        """)
+        """, (include_reference,))
 
         rows = cursor.fetchall()
         danh_sach = []

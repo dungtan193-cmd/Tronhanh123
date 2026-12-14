@@ -241,7 +241,7 @@ export default function HousingDashboard() {
   return (
     <div className="housing-page">
       <header className="housing-page-heading">
-        <h1>Dữ liệu nhà ở Hà Nội</h1>
+        <h2>Dữ liệu nhà ở Hà Nội</h2>
         <p>Nguồn dữ liệu VN Housing Dataset (2019–2020)</p>
       </header>
 

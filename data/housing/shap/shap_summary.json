@@ -1,0 +1,168 @@
+{
+  "dataset": "HOUSING_1000_V1",
+  "method": "TreeSHAP",
+  "total_samples": 1000,
+  "summary_samples": 200,
+  "features": [
+    "area",
+    "floors",
+    "bedrooms",
+    "length",
+    "width",
+    "district",
+    "ward",
+    "house_type",
+    "legal_status"
+  ],
+  "models": {
+    "xgboost": {
+      "base_value": 10872178.077697754,
+      "local_explanations": 9000,
+      "importance": [
+        {
+          "feature": "area",
+          "label": "Diện tích",
+          "mean_abs_shap": 3795545.231271535,
+          "mean_shap": 701721.4293964207,
+          "importance_percent": 33.147620237689274
+        },
+        {
+          "feature": "district",
+          "label": "Quận/huyện",
+          "mean_abs_shap": 2650942.2787520452,
+          "mean_shap": -120638.07850034208,
+          "importance_percent": 23.15146377498695
+        },
+        {
+          "feature": "house_type",
+          "label": "Loại hình nhà ở",
+          "mean_abs_shap": 1745916.67440516,
+          "mean_shap": 150227.92282718,
+          "importance_percent": 15.247607224652615
+        },
+        {
+          "feature": "bedrooms",
+          "label": "Số phòng ngủ",
+          "mean_abs_shap": 1205987.4137677252,
+          "mean_shap": 163490.42369052768,
+          "importance_percent": 10.532245136652865
+        },
+        {
+          "feature": "width",
+          "label": "Chiều rộng",
+          "mean_abs_shap": 795768.5100563685,
+          "mean_shap": 228338.89526344134,
+          "importance_percent": 6.949681998552698
+        },
+        {
+          "feature": "length",
+          "label": "Chiều dài",
+          "mean_abs_shap": 402165.4800581746,
+          "mean_shap": 33723.02328469232,
+          "importance_percent": 3.512230204989665
+        },
+        {
+          "feature": "ward",
+          "label": "Phường/xã",
+          "mean_abs_shap": 373144.45231484564,
+          "mean_shap": 5022.225725660974,
+          "importance_percent": 3.258780977559159
+        },
+        {
+          "feature": "floors",
+          "label": "Số tầng",
+          "mean_abs_shap": 308251.0910346173,
+          "mean_shap": -80972.63887291774,
+          "importance_percent": 2.692048040762208
+        },
+        {
+          "feature": "legal_status",
+          "label": "Giấy tờ pháp lý",
+          "mean_abs_shap": 172709.40922026057,
+          "mean_shap": 28193.15324886702,
+          "importance_percent": 1.5083224041545626
+        }
+      ],
+      "charts": [
+        "xgboost_shap_importance.png",
+        "xgboost_shap_summary.png",
+        "xgboost_shap_waterfall.png"
+      ]
+    },
+    "stacking": {
+      "base_value": 10848101.502180573,
+      "local_explanations": 9000,
+      "importance": [
+        {
+          "feature": "area",
+          "label": "Diện tích",
+          "mean_abs_shap": 3826862.5268117893,
+          "mean_shap": 748864.8963166816,
+          "importance_percent": 34.112628658295094
+        },
+        {
+          "feature": "district",
+          "label": "Quận/huyện",
+          "mean_abs_shap": 2412847.8569911774,
+          "mean_shap": -94999.901695898,
+          "importance_percent": 21.508110724603302
+        },
+        {
+          "feature": "house_type",
+          "label": "Loại hình nhà ở",
+          "mean_abs_shap": 1683586.142893649,
+          "mean_shap": 138071.02767707023,
+          "importance_percent": 15.007476360701514
+        },
+        {
+          "feature": "bedrooms",
+          "label": "Số phòng ngủ",
+          "mean_abs_shap": 1286581.7247272008,
+          "mean_shap": 155848.63056385188,
+          "importance_percent": 11.468581457179255
+        },
+        {
+          "feature": "width",
+          "label": "Chiều rộng",
+          "mean_abs_shap": 797876.727403133,
+          "mean_shap": 248180.21971203928,
+          "importance_percent": 7.112268163882601
+        },
+        {
+          "feature": "length",
+          "label": "Chiều dài",
+          "mean_abs_shap": 398107.6444006716,
+          "mean_shap": 31899.883857251614,
+          "importance_percent": 3.5487290552824744
+        },
+        {
+          "feature": "ward",
+          "label": "Phường/xã",
+          "mean_abs_shap": 350079.3733055196,
+          "mean_shap": 2143.5218029525026,
+          "importance_percent": 3.12060534676405
+        },
+        {
+          "feature": "floors",
+          "label": "Số tầng",
+          "mean_abs_shap": 304766.1516321786,
+          "mean_shap": -92548.59955138214,
+          "importance_percent": 2.7166835718312363
+        },
+        {
+          "feature": "legal_status",
+          "label": "Giấy tờ pháp lý",
+          "mean_abs_shap": 157607.99259687756,
+          "mean_shap": 27300.190734608743,
+          "importance_percent": 1.4049166614604722
+        }
+      ],
+      "charts": [
+        "stacking_shap_importance.png",
+        "stacking_shap_summary.png",
+        "stacking_shap_waterfall.png"
+      ]
+    }
+  },
+  "price_source": "estimated_from_sale"
+}

@@ -16,7 +16,12 @@ export default function usePollingResource(path, request) {
         if (!controller.signal.aborted) setResult({ path, data, error: '' })
       } catch (error) {
         if (!controller.signal.aborted) {
-          setResult(previous => ({ path, data: previous?.path === path ? previous.data : null, error: error.message }))
+          setResult(previous => ({
+            path,
+            data: previous?.path === path ? previous.data : null,
+            error: error.message,
+            unavailable: error.unavailable === true,
+          }))
         }
       }
       if (!controller.signal.aborted) timer = window.setTimeout(read, 4000)
@@ -32,6 +37,7 @@ export default function usePollingResource(path, request) {
   return {
     data: result?.path === path ? result?.data : null,
     error: result?.path === path ? result?.error : '',
+    unavailable: path != null && result?.path === path && result.unavailable === true,
     reload,
   }
 }

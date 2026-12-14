@@ -374,3 +374,6 @@ app.include_router(housing_analytics_router)
 from backend.routers.housing_ai_v2 import router as ai_v2_router, public_router as ai_v2_public
 app.include_router(ai_v2_router)
 app.include_router(ai_v2_public)
+
+from backend.routers.rental_study import router as rental_study_router
+app.include_router(rental_study_router)

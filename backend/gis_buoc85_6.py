@@ -497,3 +497,23 @@ def rooms_within_polygon(payload: PolygonRequest):
             "nằm trong vùng Polygon"
         )
     }
+
+
+@router.get("/rooms/within-radius")
+def rooms_within_radius(
+    latitude: float = Query(ge=-90, le=90),
+    longitude: float = Query(ge=-180, le=180),
+    radius_m: int = Query(default=5000, gt=0),
+):
+    rows = query_db("""
+        SELECT r.room_id AS id
+        FROM public.v_room_geo AS r
+        JOIN public.rooms AS room ON room.id = r.room_id
+        WHERE room.status = 'da_duyet' AND room.is_active = TRUE
+          AND ST_DWithin(
+              r.geom::geography,
+              ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+              %s
+          )
+    """, (longitude, latitude, radius_m))
+    return {"data": rows, "count": len(rows), "radius_m": radius_m}

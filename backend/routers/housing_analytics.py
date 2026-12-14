@@ -1,14 +1,15 @@
-from fastapi import Depends
-from backend.routers.admin import kiem_tra_admin
 from pathlib import Path
 import json
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
+
+from backend.routers.auth import kiem_tra_tai_khoan
 
 router = APIRouter(
     prefix="/api/housing-analytics",
-    tags=["Housing Analytics"]
+    tags=["Housing Analytics"],
+    dependencies=[Depends(kiem_tra_tai_khoan)],
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,7 +25,7 @@ CHARTS = {
 }
 
 
-@router.get("/summary", dependencies=[Depends(kiem_tra_admin)])
+@router.get("/summary")
 def analytics_summary():
 
     path = DATA / "summary.json"
@@ -40,7 +41,7 @@ def analytics_summary():
     )
 
 
-@router.get("/charts/{filename}", dependencies=[Depends(kiem_tra_admin)])
+@router.get("/charts/{filename}")
 def get_chart(filename: str):
 
     if filename not in CHARTS:
@@ -63,7 +64,7 @@ def get_chart(filename: str):
     )
 
 
-@router.get("/interactive", dependencies=[Depends(kiem_tra_admin)])
+@router.get("/interactive")
 def interactive_analytics():
     from backend.ml_advanced.housing_pipeline_v2 import load_dataset
     import numpy as np

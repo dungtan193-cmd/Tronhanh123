@@ -1,0 +1,50 @@
+{
+  "dataset": "HOUSING_1000_V1",
+  "model": "Stacking Ensemble",
+  "meta_learner": "RidgeCV",
+  "base_models": [
+    "XGBoost",
+    "LightGBM",
+    "CatBoost"
+  ],
+  "features": [
+    "area",
+    "floors",
+    "bedrooms",
+    "length",
+    "width",
+    "district",
+    "ward",
+    "house_type",
+    "legal_status"
+  ],
+  "train_samples": 800,
+  "test_samples": 200,
+  "outer_folds": 5,
+  "inner_folds": 5,
+  "selected_variants": {
+    "XGBoost": "unfiltered",
+    "LightGBM": "isolation_filtered",
+    "CatBoost": "unfiltered"
+  },
+  "alpha": 100.0,
+  "intercept_vnd": -695882.982202388,
+  "weights": {
+    "XGBoost": 0.7145742198121593,
+    "LightGBM": 0.10291929252970795,
+    "CatBoost": 0.2510894961465151
+  },
+  "cv_metrics": {
+    "MAE": 4232119.70449971,
+    "RMSE": 7587811.347276646,
+    "R2": 0.4762058244074109
+  },
+  "test_metrics": {
+    "MAE": 4841246.32163612,
+    "RMSE": 9205082.801417256,
+    "R2": 0.5392408922175476
+  },
+  "best_model_by_cv": "XGBoost",
+  "training_seconds": 56.22,
+  "price_source": "estimated_from_sale"
+}

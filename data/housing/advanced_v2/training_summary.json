@@ -1,0 +1,15 @@
+{
+  "total_samples": 1000,
+  "train_samples": 800,
+  "test_samples": 200,
+  "features": 24,
+  "clean_train_samples": 720,
+  "anomalies": 107,
+  "outer_folds": 5,
+  "inner_folds": 5,
+  "ridge_alpha": 100.0,
+  "ridge_intercept_vnd": -790901.9030789395,
+  "training_seconds": 67.97,
+  "price_source": "estimated_from_sale",
+  "location_source": "simulated_osm"
+}

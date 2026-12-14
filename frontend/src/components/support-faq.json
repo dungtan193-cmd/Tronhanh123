@@ -1,0 +1,71 @@
+{
+  "outOfScope": "Mình chỉ hỗ trợ câu hỏi về tìm, thuê và đăng tin phòng trọ trên Tronhanh123.",
+  "topicPattern": "\\b(?:tronhanh123|phong tro|nha tro|chu tro|thue (?:phong|nha|tro)|(?:gia|tim|kiem|xem|luu|dang|loc) phong|(?:co|goi y|can) phong (?:o|tai|duoi|tu|gia|gan|cho thue)|gia thue|dang tin|tin (?:dang|cho thue|cho duyet|tham khao|da luu)|duyet tin|chinh sua tin|ban do tim phong|bo loc phong|lien he nguoi dang|nguoi cho thue)\\b",
+  "guides": [
+    {
+      "id": "greeting",
+      "questions": ["Xin chào", "Chào bạn", "Alo", "Hello", "Có ai ở đó không"],
+      "answer": "Chào bạn! Mình có thể giúp tìm phòng, hướng dẫn đăng tin hoặc xem thông tin liên hệ. Bạn đang cần hỗ trợ gì?"
+    },
+    {
+      "id": "search_help",
+      "questions": ["Cách tìm phòng trọ", "Tìm phòng ở đâu", "Dùng bộ lọc như thế nào", "Lọc theo giá và diện tích", "Làm sao để tìm phòng theo khu vực"],
+      "answer": "Ở trang chủ, nhập tên hoặc khu vực rồi bấm Tìm kiếm. Bạn cũng có thể chọn quận/huyện, giá thuê và diện tích trong Bộ lọc. Nếu muốn mình gợi ý phòng, hãy cho biết khu vực và ngân sách của bạn."
+    },
+    {
+      "id": "post",
+      "questions": ["Cách đăng tin phòng trọ", "Tôi muốn cho thuê phòng", "Đăng bài ở đâu", "Hướng dẫn đăng phòng", "Cần điền gì để đăng tin"],
+      "answer": "Đăng nhập rồi chọn + Đăng tin. Điền tên phòng, địa chỉ, quận/huyện, giá, diện tích và mô tả. Bạn có thể nhập tên và số điện thoại liên hệ riêng cho tin, thêm ảnh và gửi để quản trị viên duyệt."
+    },
+    {
+      "id": "approval",
+      "questions": ["Tin của tôi chờ duyệt", "Bao lâu thì admin duyệt tin", "Tin đăng đã được duyệt chưa", "Xem thông báo duyệt bài", "Đăng rồi chưa thấy tin", "Vì sao tin đang chờ duyệt"],
+      "answer": "Mở Tin đăng của tôi để xem trạng thái. Tin chờ duyệt sẽ xuất hiện công khai sau khi quản trị viên duyệt. Khi tin được duyệt, bạn sẽ nhận thông báo ở nút chuông."
+    },
+    {
+      "id": "edit",
+      "questions": ["Cách chỉnh sửa tin", "Cập nhật giá phòng đã đăng", "Đổi số điện thoại tin đăng", "Làm sao để xóa bài đăng", "Sửa thông tin phòng trọ"],
+      "answer": "Vào Tin đăng của tôi và chọn Chỉnh sửa hoặc Xóa tin ở phòng cần thay đổi. Thông tin liên hệ có thể sửa trong biểu mẫu chỉnh sửa tin. Tin của người dùng sẽ quay lại trạng thái chờ duyệt sau khi lưu."
+    },
+    {
+      "id": "room_contact",
+      "questions": ["Lấy số điện thoại chủ trọ", "Liên hệ với người đăng phòng", "Cách gọi cho chủ nhà", "Không thấy số điện thoại của phòng", "Hiện số điện thoại ở đâu"],
+      "answer": "Mở Xem chi tiết ở tin bạn quan tâm, rồi chọn Hiện số điện thoại trong khung Liên hệ người đăng. Các tin thuộc bộ dữ liệu tham khảo chưa có số liên hệ của người cho thuê."
+    },
+    {
+      "id": "map",
+      "questions": ["Mở bản đồ phòng trọ", "Cách tìm phòng trên bản đồ", "Cụm số trên bản đồ là gì", "Lọc phòng trong bán kính 5 km", "Vẽ vùng lọc phòng", "Xem vị trí phòng"],
+      "answer": "Chọn Bản đồ trên thanh điều hướng. Bấm cụm số để phóng to hoặc chọn ghim để xem một tin cụ thể. Để tìm phòng quanh một địa điểm, chọn Lọc bán kính 5 km rồi bấm một điểm trên bản đồ. Số phòng phù hợp sẽ hiện ở phía trên bản đồ."
+    },
+    {
+      "id": "saved",
+      "questions": ["Cách lưu phòng", "Xem lại tin đã lưu", "Nút trái tim dùng làm gì", "Tìm tin yêu thích", "Làm sao bỏ lưu phòng"],
+      "answer": "Đăng nhập và bấm trái tim ở tin bạn muốn lưu. Trái tim trên thanh đầu trang mở danh sách đã lưu. Bấm lại ở một tin để bỏ lưu."
+    },
+    {
+      "id": "account",
+      "questions": ["Đăng ký tài khoản thế nào", "Cách đăng nhập", "Cách đổi mật khẩu", "Đổi tên trong tài khoản", "Quên mật khẩu"],
+      "answer": "Chọn Đăng ký hoặc Đăng nhập ở thanh đầu trang. Khi đã đăng nhập, vào Tài khoản để cập nhật hồ sơ hoặc đổi mật khẩu. Nếu bạn quên mật khẩu, hãy nhờ quản trị viên hỗ trợ."
+    },
+    {
+      "id": "media",
+      "questions": ["Đăng được bao nhiêu ảnh", "Có tải video lên được không", "Giới hạn ảnh video", "Lỗi không tải ảnh lên được", "Định dạng ảnh phòng trọ"],
+      "answer": "Mỗi tin có thể thêm tối đa 6 ảnh JPG, JPEG, PNG hoặc WEBP, mỗi ảnh tối đa 10 MB. Bạn có thể tải một video MP4 hoặc WEBM, tối đa 100 MB."
+    },
+    {
+      "id": "reference",
+      "questions": ["Tin tham khảo là gì", "Giá thuê này có thật không", "Giá thuê ước tính là gì", "Vì sao ghi ảnh minh họa", "Dữ liệu nhà ở này là dữ liệu gì"],
+      "answer": "Các tin gắn nhãn Tin tham khảo thuộc bộ dữ liệu phân tích nhà ở. Giá thuê trong đó được ước tính từ giá bán, với tỷ suất giả định 3% mỗi năm. Ảnh có nhãn Ảnh minh họa là ảnh đại diện."
+    },
+    {
+      "id": "human",
+      "questions": ["Tôi muốn gặp admin", "Cho tôi nói chuyện với người thật", "Tôi cần quản trị viên hỗ trợ", "Gặp nhân viên hỗ trợ", "Nhờ admin trả lời giúp"],
+      "answer": "Chọn Chat với admin ở góc dưới của trang, rồi gửi yêu cầu để quản trị viên xem và phản hồi."
+    },
+    {
+      "id": "thanks",
+      "questions": ["Cảm ơn", "Cảm ơn bạn", "Cảm ơn nhiều", "Thanks"],
+      "answer": "Rất vui được hỗ trợ bạn. Bạn cứ nhắn nếu cần thêm thông tin nhé."
+    }
+  ]
+}

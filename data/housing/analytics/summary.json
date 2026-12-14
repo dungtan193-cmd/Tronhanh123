@@ -1,0 +1,67 @@
+{
+  "dataset": "HOUSING_1000_V1",
+  "total_samples": 1000,
+  "spatial_samples": 1000,
+  "unique_spatial_locations": 613,
+  "district_count": 29,
+  "hypothesis_tests": [
+    {
+      "hypothesis": "H1",
+      "feature": "center_distance_m",
+      "label": "Khoảng cách đến trung tâm",
+      "sample_size": 613,
+      "spearman_rho": -0.56499391579036,
+      "p_value": 5.484528116052424e-53,
+      "p_adjusted": 2.1938112464209696e-52,
+      "alpha": 0.05,
+      "reject_h0": true,
+      "conclusion": "Bác bỏ H0"
+    },
+    {
+      "hypothesis": "H2",
+      "feature": "nearest_university_m",
+      "label": "Khoảng cách đến đại học",
+      "sample_size": 613,
+      "spearman_rho": -0.4533365324342774,
+      "p_value": 2.1182195130137742e-32,
+      "p_adjusted": 6.354658539041322e-32,
+      "alpha": 0.05,
+      "reject_h0": true,
+      "conclusion": "Bác bỏ H0"
+    },
+    {
+      "hypothesis": "H3",
+      "feature": "nearest_metro_m",
+      "label": "Khoảng cách đến metro",
+      "sample_size": 613,
+      "spearman_rho": -0.38299159011672734,
+      "p_value": 7.513104321191922e-23,
+      "p_adjusted": 1.5026208642383845e-22,
+      "alpha": 0.05,
+      "reject_h0": true,
+      "conclusion": "Bác bỏ H0"
+    },
+    {
+      "hypothesis": "H4",
+      "feature": "total_pois_1km",
+      "label": "Tổng tiện ích trong 1 km",
+      "sample_size": 613,
+      "spearman_rho": 0.3631981622497025,
+      "p_value": 1.4967267232681342e-20,
+      "p_adjusted": 1.4967267232681342e-20,
+      "alpha": 0.05,
+      "reject_h0": true,
+      "conclusion": "Bác bỏ H0"
+    }
+  ],
+  "price_source": "estimated_from_sale",
+  "analysis_note": "Exploratory analysis. Historical estimated rent and approximate road coordinates. Correlation does not establish causation.",
+  "charts": [
+    "boxplot.png",
+    "violin.png",
+    "treemap.png",
+    "spatial_heatmap.png",
+    "correlation_heatmap.png",
+    "gis_correlation_heatmap.png"
+  ]
+}

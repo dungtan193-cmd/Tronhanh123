@@ -1,6 +1,6 @@
-from fastapi import Depends
-from backend.routers.admin import kiem_tra_admin
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from backend.routers.auth import kiem_tra_tai_khoan
 from backend.ml_advanced.housing_pipeline import (
     load_dataset,
     FEATURES,
@@ -9,10 +9,11 @@ from backend.ml_advanced.housing_pipeline import (
 
 router = APIRouter(
     prefix="/api/housing",
-    tags=["Housing Dataset"]
+    tags=["Housing Dataset"],
+    dependencies=[Depends(kiem_tra_tai_khoan)],
 )
 
-@router.get("/summary", dependencies=[Depends(kiem_tra_admin)])
+@router.get("/summary")
 def dataset_summary():
 
     df = load_dataset()
@@ -52,7 +53,7 @@ def dataset_summary():
     }
 
 
-@router.get("/districts", dependencies=[Depends(kiem_tra_admin)])
+@router.get("/districts")
 def district_statistics():
 
     df = load_dataset()
@@ -90,7 +91,7 @@ def district_statistics():
     }
 
 
-@router.get("/geocode", dependencies=[Depends(kiem_tra_admin)])
+@router.get("/geocode")
 def geocode_statistics():
 
     df = load_dataset()
@@ -116,7 +117,7 @@ def geocode_statistics():
     }
 
 
-@router.get("/features", dependencies=[Depends(kiem_tra_admin)])
+@router.get("/features")
 def feature_statistics():
 
     df = load_dataset()

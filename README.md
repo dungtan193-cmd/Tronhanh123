@@ -114,6 +114,45 @@ Truy cập giao diện website tại:
 http://localhost:5173
 ```
 
+### Bộ 5.000 tin cho thuê dùng cho ba môn
+
+Mở **Trung tâm phân tích** trên thanh điều hướng hoặc vào `/du-lieu-thue`. Bộ tham khảo gồm 3.300 tin TP.HCM, 1.000 tin Hà Nội và 700 tin Đà Nẵng, với TP.HCM là thành phố chính. Sau khi đăng nhập, chọn **Minh họa Hà Nội** trong cùng trang để xem bộ dùng giá quy đổi.
+
+Bộ dùng chung lấy giá từ tin rao cho thuê lịch sử. Ngày lấy, số tin bị loại ở mỗi công đoạn và độ bao phủ định vị được ghi trong `data/housing/rentals/source.json`. Mẫu được chọn sau khi lọc giá, diện tích, ngày đăng, tin trùng và ngoại lai đơn giá theo loại hình. Giá chuẩn là **nghìn đồng/m²/tháng**. [Vietnam House Rent Dataset, CC0](https://www.kaggle.com/datasets/vanviethieuanh/vietnam-house-rent-dataset)
+
+| Môn | Quy trình đưa vào web |
+|---|---|
+| Phân tích và trực quan hóa dữ liệu | Lọc theo thành phố, quận, loại hình và giá. Xem histogram thường/log, boxplot, treemap, xu hướng năm và ma trận tương quan. So sánh đơn giá giữa các quận bằng Kruskal–Wallis và Mann–Whitney có hiệu chỉnh Holm. Kiểm định Pearson và Spearman trên các tọa độ phân biệt. Apriori thử support 5%, 10%, 15%, giới hạn tập mục ở 3 và xếp luật giá theo lift. |
+| GIS | Đối chiếu tên đường hoặc phường trong quận lịch sử, sau đó dùng điểm đại diện của quận nếu cần. Tính Haversine tới landmark thành phố và tới cơ sở đại học gần nhất, đếm đại học trong 1 km. Bản đồ đơn giá trung vị chỉ tô ô có ít nhất 10 tin định vị tới cấp đường hoặc phường. K-means phân cụm riêng từng thành phố trên tọa độ và log đơn giá đã chuẩn hóa. |
+| Học máy nâng cao | Chia 4.000 train và 1.000 test theo nhóm vị trí, với ba thành phố có mặt ở cả hai tập. So với mốc trung vị quận trên train, OLS, cây hồi quy, k-NN và ba mô hình boosting. Stacking dùng các dự báo ngoài mẫu để khớp Ridge. API trả đơn giá, giá tháng và tùy chọn TreeSHAP trên log đơn giá. Sai số báo cáo chung và theo thành phố. Isolation Forest đánh dấu tin khác biệt để xem lại. |
+
+CSV có mã mẫu, nơi chốn cấp thành phố/quận/phường/đường, loại hình, ngày/năm/tháng, giá tháng, diện tích, đơn giá, cờ tiện ích, tọa độ đại diện, cấp định vị, khoảng cách và số trường. Tiêu đề tự do, số nhà, số điện thoại và danh tính người đăng được loại khỏi dữ liệu công bố. Ranh giới quận theo bản đồ năm 2020. Đường và trường từ ảnh chụp OpenStreetMap ngày 28/11/2026, nên mức độ định vị và tiện ích có thể khác tại thời điểm tin được đăng. [geoBoundaries ADM2, CC BY 3.0 IGO](https://www.geoboundaries.org/api/current/gbOpen/VNM/ADM2/) · [OpenStreetMap, ODbL](https://www.openstreetmap.org/copyright)
+
+#### Chạy lại phần phân tích
+
+Website đọc bốn tệp đã chuẩn bị trong `data/housing/rentals/`. Quy trình chạy lại khi cần cập nhật nguồn yêu cầu sẵn bản trích `data/osm/vietnam-latest.osm.pbf` và Python có `osmium==4.3.2` để xử lý bản đồ. Trên máy này, thư viện có sẵn trong `venv`. Quy trình huấn luyện dùng `.venv` và các thư viện trong `requirements.txt`.
+
+```powershell
+.\venv\Scripts\python.exe -m backend.rental_study_data
+.\.venv\Scripts\python.exe -m backend.ml_advanced.rental_study
+```
+
+Để kiểm tra, mở trang và đổi thành phố, lọc quận, bật lớp cụm GIS, rồi nhập quận, đường, loại hình và diện tích vào tab Học máy. Với diện tích 0, API từ chối đầu vào. Khi tên đường không khớp, dự báo dùng đặc trưng khoảng cách trung vị của các tin trong quận và hiện rõ mức này. Có thể đối chiếu bảng SHAP bằng cách cộng giá nền và các đóng góp trên log đơn giá. Codex hỗ trợ triển khai, đối chiếu barem và kiểm tra kết quả.
+
+### Bật OpenAI cho Trợ lý AI
+
+Tạo khóa API trên [OpenAI Platform](https://platform.openai.com/api-keys) và điền vào file `.env` ở thư mục gốc dự án.
+
+```dotenv
+OPENAI_API_KEY=
+```
+
+Điền khóa sau dấu `=` và lưu file. Chat sẽ dùng khóa ở lần gửi tin tiếp theo. File `.env` đã được Git bỏ qua. Backend mặc định dùng `gpt-6-luna`. Có thể đặt `OPENAI_SUPPORT_MODEL` để dùng một model khác hỗ trợ Responses API và Structured Outputs.
+
+**Chat với admin** dùng để gửi và nhận phản hồi từ quản trị viên. **Trợ lý AI** có cửa sổ và lịch sử riêng, mở được ngay sau khi đăng nhập.
+
+Khi bật OpenAI, backend gửi tối đa sáu tin gần đây trong cuộc trò chuyện với Trợ lý AI để GPT hiểu ngữ cảnh. Backend che email và số điện thoại nhận diện được trong những tin này. Link phòng do backend tra từ tin đã duyệt. Khi API OpenAI gặp gián đoạn, trợ lý chuyển sang trả lời bằng dữ liệu và hướng dẫn có sẵn.
+
 ## 6. Mục tiêu dự án
 
 - Xây dựng hệ thống hỗ trợ tìm kiếm và quản lý phòng trọ.

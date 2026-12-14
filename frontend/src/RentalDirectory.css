@@ -209,6 +209,65 @@
 
 .rental-intro > p:last-child { color: var(--rental-muted); font-size: 15px; }
 
+.rental-city-picker {
+  display: inline-grid;
+  grid-template-columns: 42px minmax(145px, 1fr) 18px;
+  align-items: center;
+  gap: 10px;
+  min-width: 245px;
+  margin-top: 12px;
+  padding: 9px 13px;
+  border: 1px solid #cfe1d8;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #fff 0%, #f5fbf7 100%);
+  box-shadow: 0 4px 14px rgb(20 83 57 / 8%);
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+.rental-city-picker:hover,
+.rental-city-picker:focus-within {
+  border-color: #168456;
+  box-shadow: 0 7px 20px rgb(20 83 57 / 14%);
+  transform: translateY(-1px);
+}
+.rental-city-picker-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 12px;
+  background: #e5f4ec;
+  color: #087449;
+  font-size: 24px;
+  font-weight: 700;
+}
+.rental-city-picker-content { display: grid; gap: 2px; min-width: 0; }
+.rental-city-picker-label {
+  color: #718076;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+.rental-city-picker select {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  appearance: none;
+  background: transparent;
+  color: #163d2c;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 750;
+  cursor: pointer;
+}
+.rental-city-picker-chevron {
+  justify-self: end;
+  color: #168456;
+  font-size: 22px;
+  line-height: 1;
+}
+
 .directory-panel {
   min-width: 0;
   border: 1px solid var(--rental-border);

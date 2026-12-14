@@ -1,0 +1,90 @@
+{
+  "dataset": "HOUSING_1000_V1",
+  "train_samples": 800,
+  "test_samples": 200,
+  "clean_train_samples": 683,
+  "filtered_train_samples": 117,
+  "n_splits": 5,
+  "features": [
+    "area",
+    "floors",
+    "bedrooms",
+    "length",
+    "width",
+    "district",
+    "ward",
+    "house_type",
+    "legal_status"
+  ],
+  "selected_variants": {
+    "XGBoost": "unfiltered",
+    "LightGBM": "isolation_filtered",
+    "CatBoost": "unfiltered"
+  },
+  "best_model_by_cv": "XGBoost",
+  "training_seconds": 11.04,
+  "cv_results": [
+    {
+      "model": "XGBoost",
+      "variant": "unfiltered",
+      "evaluation": "CV_OOF",
+      "samples": 800,
+      "MAE": 4179815.33546875,
+      "RMSE": 7590765.020581639,
+      "R2": 0.4757979550172634,
+      "selected_by_cv": true
+    },
+    {
+      "model": "LightGBM",
+      "variant": "isolation_filtered",
+      "evaluation": "CV_OOF",
+      "samples": 800,
+      "MAE": 4466248.23043868,
+      "RMSE": 8382819.541300007,
+      "R2": 0.3606953698464893,
+      "selected_by_cv": true
+    },
+    {
+      "model": "CatBoost",
+      "variant": "unfiltered",
+      "evaluation": "CV_OOF",
+      "samples": 800,
+      "MAE": 4528718.76643245,
+      "RMSE": 8024765.318090625,
+      "R2": 0.4141420919772322,
+      "selected_by_cv": true
+    }
+  ],
+  "test_results": [
+    {
+      "model": "XGBoost",
+      "variant": "unfiltered",
+      "evaluation": "HOLDOUT_TEST",
+      "samples": 200,
+      "MAE": 4833040.065625,
+      "RMSE": 9078055.344390875,
+      "R2": 0.5518698314800861,
+      "selected_by_cv": true
+    },
+    {
+      "model": "LightGBM",
+      "variant": "isolation_filtered",
+      "evaluation": "HOLDOUT_TEST",
+      "samples": 200,
+      "MAE": 5131396.186294889,
+      "RMSE": 9834067.261375898,
+      "R2": 0.4741221501667984,
+      "selected_by_cv": true
+    },
+    {
+      "model": "CatBoost",
+      "variant": "unfiltered",
+      "evaluation": "HOLDOUT_TEST",
+      "samples": 200,
+      "MAE": 5454516.107815642,
+      "RMSE": 10497622.140516676,
+      "R2": 0.400760541951636,
+      "selected_by_cv": true
+    }
+  ]
+}
