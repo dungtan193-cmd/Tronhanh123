@@ -118,7 +118,8 @@ export default function HousingAI({initialRoomId,initialRoomLabel,initialTab='mo
 function Summary({rows}) {
  const groups=Object.entries(rows.reduce((a,r)=>{(a[r.feature]??=[]).push(r.shap_vnd);return a},{})).sort((a,b)=>b[1].reduce((s,v)=>s+Math.abs(v),0)/b[1].length-a[1].reduce((s,v)=>s+Math.abs(v),0)/a[1].length);
  const max=Math.max(1,...rows.map(r=>Math.abs(r.shap_vnd)));
- return (
+  return (
+    <>
     <svg viewBox={`0 0 900 ${groups.length * 24 + 40}`} style={{width: '100%'}} role="img" aria-label="Ảnh hưởng của từng yếu tố đến giá thuê dự báo">
         <line x1="550" x2="550" y1="0" y2={groups.length * 24} stroke="#94a3b8" />
         {groups.map(([feature, values], index) => (
@@ -147,5 +148,6 @@ function Summary({rows}) {
         <span><i style={{display:'inline-block',width:11,height:11,marginRight:6,borderRadius:'50%',background:'#dc2626'}}/>Yếu tố làm tăng giá dự báo</span>
         <span>Mỗi chấm là một tin kiểm thử</span>
     </div>
- );
+    </>
+  );
 }
