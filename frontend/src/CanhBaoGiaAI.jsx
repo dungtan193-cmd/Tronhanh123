@@ -87,5 +87,13 @@ export function Waterfall({rows}) {
  const steps=[...rows.map(r=>({name:r.feature,value:r.shap_vnd})),{name:'Điều chỉnh',value:rows[0].clipping_adjustment}].map(r=>{const start=current;current+=r.value;return {...r,start,end:current}});
  const min=Math.min(0,rows[0].base_value,...steps.map(r=>r.end)),max=Math.max(1,rows[0].base_value,...steps.map(r=>r.end));
  const x=v=>250+(v-min)/(max-min)*480;
- return <><p>Giá nền: {money(rows[0].base_value)}</p><svg viewBox={`0 0 950 ${steps.length*26}`} style={{width:'100%'}} role="img" aria-label="Waterfall giá dự báo">{steps.map((r,i)=><g key={r.name}><text x="5" y={i*26+17} fontSize="12">{label(r.name)}</text><rect x={Math.min(x(r.start),x(r.end))} y={i*26+3} width={Math.max(1,Math.abs(x(r.end)-x(r.start)))} height="19" fill={r.value<0?'#2563eb':'#dc2626'}><title>{money(r.value)}</title></rect><text x="745" y={i*26+17} fontSize="12">{money(r.value)}</text></g>)}</svg><strong>Giá dự báo: {money(rows[0].prediction)}</strong></>
+ return <>
+   <p>Giá nền: {money(rows[0].base_value)}</p>
+   <svg viewBox={`0 0 950 ${steps.length*26}`} style={{width:'100%'}} role="img" aria-label="Waterfall giá dự báo">{steps.map((r,i)=><g key={r.name}><text x="5" y={i*26+17} fontSize="12">{label(r.name)}</text><rect x={Math.min(x(r.start),x(r.end))} y={i*26+3} width={Math.max(1,Math.abs(x(r.end)-x(r.start)))} height="19" fill={r.value<0?'#2563eb':'#dc2626'}><title>{money(r.value)}</title></rect><text x="745" y={i*26+17} fontSize="12">{money(r.value)}</text></g>)}</svg>
+   <div style={{display:'flex',flexWrap:'wrap',gap:'8px 18px',margin:'8px 0',fontSize:13,color:'#475569'}} aria-label="Chú giải biểu đồ đóng góp giá">
+     <span><i style={{display:'inline-block',width:11,height:11,marginRight:6,background:'#2563eb'}}/>Yếu tố làm giảm giá dự báo</span>
+     <span><i style={{display:'inline-block',width:11,height:11,marginRight:6,background:'#dc2626'}}/>Yếu tố làm tăng giá dự báo</span>
+   </div>
+   <strong>Giá dự báo: {money(rows[0].prediction)}</strong>
+ </>
 }

@@ -836,6 +836,16 @@ function TienIchGIS({ phong }) {
           {!phong.historic_rental && isoControls}
           {toaDoPhong && (
             <div className="gis-room-map">
+              <div className="gis-room-map-legend" aria-label="Chú giải bản đồ tiện ích">
+                <span className="gis-room-map-legend-item"><i className="gis-room-map-legend-home" />Phòng đang xem</span>
+                {Object.entries(MAU_POI_GIS).filter(([category]) => toaDoPOI.some(poi => poi.category === category)).map(([category, color]) => (
+                  <span className="gis-room-map-legend-item" key={category}>
+                    <i style={{ backgroundColor: color }} />{NHAN_POI_GIS[category]}
+                  </span>
+                ))}
+                {routeEnabled && routeResult?.data && <span className="gis-room-map-legend-item"><i className="gis-room-map-legend-route" />Tuyến đường đã chọn</span>}
+                {!phong.historic_rental && isoData && isoMinutes > 0 && <span className="gis-room-map-legend-item"><i className="gis-room-map-legend-area" />Phạm vi đi lại {isoMinutes} phút</span>}
+              </div>
               <MapContainer key={`gis-${phong.id}`} center={toaDoPhong} zoom={15}
                 scrollWheelZoom={false} style={{ width: '100%', height: 320 }}>
                 <DieuHuongBanDoGIS diemDuocChon={diemDuocChon} />
@@ -856,7 +866,6 @@ function TienIchGIS({ phong }) {
       data={isoData}
       minutes={isoMinutes}
     />}
-
 
                 <Marker position={toaDoPhong} icon={GHIM}>
                   <Popup><strong>🏠 {phong.title}</strong><div>Vị trí phòng trọ</div></Popup>
@@ -904,7 +913,7 @@ function VungLocTrenBanDo({ dangChon, dangQuet, tam, onChonTam }) {
     click(event) {
       if (dangChon) {
         const { lat, lng } = map.wrapLatLng(event.latlng)
-        onChonTam([lat, lng])
+        onChonTam({ lat, lng })
       }
     },
   })
@@ -2373,6 +2382,14 @@ function TrangTimPhong() {
                       {dangChonTam ? 'Bấm một điểm trên bản đồ để chọn tâm vùng lọc.'
                         : !dangQuetVung && 'Chọn ghim để xem phòng hoặc chọn cụm số để phóng to.'}
                     </span>
+                  </div>
+                  <div className="rental-map-legend" aria-label="Chú giải bản đồ tìm phòng">
+                    <span><i className="rental-map-legend-pin" />Ghim: một phòng cho thuê</span>
+                    <span><i className="rental-map-legend-cluster">12</i>Số trong cụm: số phòng được gom</span>
+                    {tamVungLoc && <>
+                      <span><i className="rental-map-legend-center" />Chấm giữa: tâm vùng lọc</span>
+                      <span><i className="rental-map-legend-radius" />Vòng tròn: bán kính 5 km, khoảng cách đường chim bay</span>
+                    </>}
                   </div>
                   <MapContainer key={thanhPho} center={khuVucThanhPho.tam} zoom={thanhPho === 'all' ? 5 : 10} scrollWheelZoom={false}
                     style={{ height: 420, width: '100%', zIndex: 0 }}>

@@ -1,9 +1,13 @@
 """Fit and audit the models and statistics on the shared rental dataset."""
 from collections import defaultdict
+import argparse
+import csv
 from hashlib import sha256
 from itertools import combinations
 import json
 import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from catboost import CatBoostRegressor
 import joblib
@@ -20,6 +24,7 @@ from sklearn.inspection import permutation_importance
 from sklearn.linear_model import RidgeCV
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, silhouette_score
 from sklearn.model_selection import GridSearchCV, StratifiedGroupKFold
+from sklearn.neighbors import BallTree
 from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -31,13 +36,17 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from threadpoolctl import threadpool_limits
 from xgboost import XGBRegressor
 
-from backend.rental_study_data import AMENITIES, CITIES, DATA, publish, street_key, ward_key
+from backend.rental_study_data import (
+    AMENITIES, CITIES, DATA, LOCAL_FEATURES, add_nearby_features, publish, street_key, ward_key, write_rentals,
+)
 
 SEED = 42
-NUMERIC = ["area_m2", "year", "month", "center_km", "university_km", "universities_1km", *AMENITIES]
+NUMERIC = ["area_m2", "year", "month", "center_km", *LOCAL_FEATURES, *AMENITIES]
 CATEGORICAL = ["city", "district", "kind"]
 FEATURES = NUMERIC + CATEGORICAL
 METRIC_UNIT = "nghìn đồng/m²/tháng"
+GWR_FEATURES = ("area_m2", "center_km", "university_km", "hospital_km", "schools_1km", "year")
+GWR_BANDWIDTHS = (64, 128, 256)
 
 
 def regression(model, numeric=NUMERIC):
@@ -260,29 +269,165 @@ def error_groups(test, actual, values):
             "points": table[["city", "actual", "prediction", "residual"]].round(3).to_dict("records")}
 
 
+def anomaly_inputs(frame, district_medians, city_medians):
+    reference = frame.set_index(["city", "district"]).index.map(district_medians).to_numpy(dtype=float)
+    reference = np.where(np.isnan(reference), frame.city.map(city_medians), reference)
+    return np.column_stack((np.log(frame.unit_price), np.log(frame.area_m2), np.log(frame.unit_price / reference)))
+
+
 def anomaly_report(train, test):
     reference = train.groupby(["city", "district"]).unit_price.median()
     fallback = train.groupby("city").unit_price.median()
-
-    def inputs(frame):
-        comparison = frame.set_index(["city", "district"]).index.map(reference).to_numpy(dtype=float)
-        comparison = np.where(np.isnan(comparison), frame.city.map(fallback), comparison)
-        return np.column_stack((np.log(frame.unit_price), np.log(frame.area_m2), np.log(frame.unit_price / comparison)))
-
     estimator = IsolationForest(n_estimators=120, contamination=0.08, random_state=SEED, n_jobs=1)
-    estimator.fit(inputs(train))
-    anomaly = estimator.decision_function(inputs(test))
+    district_medians = reference.to_dict()
+    city_medians = fallback.to_dict()
+    estimator.fit(anomaly_inputs(train, district_medians, city_medians))
+    training_scores = estimator.decision_function(anomaly_inputs(train, district_medians, city_medians))
+    training_inliers = training_scores >= 0
+    anomaly = estimator.decision_function(anomaly_inputs(test, district_medians, city_medians))
     result = {}
     for city in CITIES:
         rows = test.loc[test.city.eq(city), ["id", "district", "price_vnd", "area_m2", "unit_price"]].copy()
         rows["score"] = anomaly[test.city.eq(city).to_numpy()]
         flagged = rows[rows.score < 0]
         result[city] = {"n": len(rows), "flagged": len(flagged), "examples": flagged.nsmallest(12, "score").round(4).to_dict("records")}
-    return result
+    return result, {
+        "estimator": estimator,
+        "district_medians": district_medians,
+        "city_medians": city_medians,
+        "threshold": 0.0,
+    }, training_inliers
 
 
-def run():
-    dataset = DATA / "rentals.csv"
+def _gwr_design(fit_frame, query_frame):
+    medians = fit_frame.loc[:, GWR_FEATURES].median().fillna(0)
+    scaler = StandardScaler()
+    fit = scaler.fit_transform(fit_frame.loc[:, GWR_FEATURES].fillna(medians))
+    query = scaler.transform(query_frame.loc[:, GWR_FEATURES].fillna(medians))
+    return np.column_stack((np.ones(len(fit)), fit)), np.column_stack((np.ones(len(query)), query))
+
+
+def _gwr_predict(train, train_y, query, neighbors):
+    train_coordinates = np.radians(train[["latitude", "longitude"]].to_numpy(dtype=float))
+    query_coordinates = np.radians(query[["latitude", "longitude"]].to_numpy(dtype=float))
+    tree = BallTree(train_coordinates, metric="haversine")
+    distances, indices = tree.query(query_coordinates, k=min(neighbors, len(train)))
+    train_design = np.stack(train["_gwr_design"].to_numpy())
+    query_design = np.stack(query["_gwr_design"].to_numpy())
+    local_x = train_design[indices]
+    local_y = train_y[indices]
+    bandwidth = np.maximum(distances[:, -1:], 1e-9)
+    relative = np.minimum(distances / bandwidth, 1.0)
+    weights = np.square(1.0 - np.square(relative))
+    gram = np.einsum("nki,nkj,nk->nij", local_x, local_x, weights, optimize=True)
+    rhs = np.einsum("nki,nk,nk->ni", local_x, local_y, weights, optimize=True)
+    gram += np.eye(local_x.shape[-1])[None, :, :] * 1e-7
+    coefficients = np.linalg.solve(gram, rhs[..., None])[..., 0]
+    return np.einsum("ni,ni->n", query_design, coefficients)
+
+
+def gwr_report(train, test, x_train, x_test, predictions):
+    train_mask = train.geocode_level.isin(("street", "ward")) & train.latitude.notna() & train.longitude.notna()
+    test_mask = test.geocode_level.isin(("street", "ward")) & test.latitude.notna() & test.longitude.notna()
+    spatial_train = train.loc[train_mask].reset_index(drop=True).copy()
+    spatial_x = x_train.loc[train_mask].reset_index(drop=True)
+    spatial_test = test.loc[test_mask].reset_index(drop=True).copy()
+    spatial_test_x = x_test.loc[test_mask].reset_index(drop=True)
+    if len(spatial_train) < max(GWR_BANDWIDTHS) or not len(spatial_test):
+        raise ValueError("Not enough road/ward-located rentals for a fair GWR comparison")
+
+    folds, _ = geo_folds(spatial_train, 5)
+    cv_mae = {}
+    for bandwidth in GWR_BANDWIDTHS:
+        errors = []
+        for fit_indices, valid_indices in folds:
+            fit_rows = spatial_train.iloc[fit_indices].reset_index(drop=True).copy()
+            valid_rows = spatial_train.iloc[valid_indices].reset_index(drop=True).copy()
+            fit_design, valid_design = _gwr_design(
+                spatial_x.iloc[fit_indices].reset_index(drop=True),
+                spatial_x.iloc[valid_indices].reset_index(drop=True),
+            )
+            fit_rows["_gwr_design"] = list(fit_design)
+            valid_rows["_gwr_design"] = list(valid_design)
+            log_prediction = _gwr_predict(fit_rows, np.log(fit_rows.unit_price.to_numpy()), valid_rows, bandwidth)
+            errors.append(mean_absolute_error(valid_rows.unit_price, np.exp(log_prediction)))
+        cv_mae[bandwidth] = float(np.mean(errors))
+
+    selected_bandwidth = min(cv_mae, key=cv_mae.get)
+    fit_design, query_design = _gwr_design(spatial_x, spatial_test_x)
+    spatial_train["_gwr_design"] = list(fit_design)
+    spatial_test["_gwr_design"] = list(query_design)
+    gwr_prediction = np.exp(_gwr_predict(
+        spatial_train, np.log(spatial_train.unit_price.to_numpy()), spatial_test, selected_bandwidth,
+    ))
+    spatial_actual = spatial_test.unit_price.to_numpy()
+    comparison = {}
+    for city in ("all", *CITIES):
+        mask = np.ones(len(spatial_test), dtype=bool) if city == "all" else spatial_test.city.eq(city).to_numpy()
+        rows = []
+        for name, values in predictions.items():
+            rows.append({"model": name, "n": int(mask.sum()), **measures(spatial_actual[mask], values[test_mask][mask])})
+        rows.append({"model": "GWR", "n": int(mask.sum()), **measures(spatial_actual[mask], gwr_prediction[mask])})
+        comparison[city] = {"n": int(mask.sum()), "metrics": rows}
+    return comparison, {
+        "method": "GWR cục bộ, kernel bisquare thích nghi",
+        "features": list(GWR_FEATURES),
+        "bandwidth_neighbors": int(selected_bandwidth),
+        "cv_folds": 5,
+        "cv_mae_by_bandwidth": {str(k): v for k, v in cv_mae.items()},
+        "train_samples": len(spatial_train),
+        "test_samples": len(spatial_test),
+        "test_location_levels": ["street", "ward"],
+    }
+
+
+def shap_summary_report(stack, x_test, test, sample_limit=240):
+    import shap
+
+    sample = test.sample(n=min(sample_limit, len(test)), random_state=SEED).sort_index()
+    positions = sample.index.to_numpy()
+    sample_x = x_test.iloc[positions].reset_index(drop=True)
+    sample_meta = sample.reset_index(drop=True)
+    raw_values = {feature: [] for feature in FEATURES}
+    for estimator, weight in zip(stack.estimators_, stack.final_estimator_.coef_):
+        prepare = estimator.named_steps["prepare"]
+        transformed = prepare.transform(sample_x)
+        explanation = shap.TreeExplainer(estimator.named_steps["model"]).shap_values(transformed)
+        names = prepare.get_feature_names_out()
+        matrix = np.asarray(explanation)
+        for index, encoded_name in enumerate(names):
+            transform, feature = encoded_name.split("__", 1)
+            if transform == "category":
+                feature = next(name for name in CATEGORICAL if feature.startswith(name + "_"))
+            raw_values[feature] = (
+                np.asarray(raw_values[feature]) + matrix[:, index] * weight
+                if len(raw_values[feature]) else matrix[:, index] * weight
+            )
+
+    summaries = {}
+    for city in ("all", *CITIES):
+        mask = np.ones(len(sample_meta), dtype=bool) if city == "all" else sample_meta.city.eq(city).to_numpy()
+        ranked = sorted(FEATURES, key=lambda feature: float(np.mean(np.abs(raw_values[feature][mask]))), reverse=True)[:10]
+        summaries[city] = {
+            "method": "TreeSHAP tổng hợp cho Stacking",
+            "test_samples": int((test.city.eq(city)).sum()) if city != "all" else len(test),
+            "shown_samples": int(mask.sum()),
+            "features": [{
+                "feature": feature,
+                "mean_abs_impact": float(np.mean(np.abs(raw_values[feature][mask]))),
+                "points": [{
+                    "impact": float(raw_values[feature][idx]),
+                    "value": (None if pd.isna(sample_meta.iloc[idx][feature]) else
+                              sample_meta.iloc[idx][feature].item() if hasattr(sample_meta.iloc[idx][feature], "item") else
+                              sample_meta.iloc[idx][feature]),
+                } for idx in np.flatnonzero(mask)],
+            } for feature in ranked],
+        }
+    return summaries
+
+
+def run(directory=DATA):
+    dataset = directory / "rentals.csv"
     frame = pd.read_csv(dataset)
     if len(frame) != 5000 or frame.id.nunique() != len(frame):
         raise ValueError("Expected 5,000 unique rental ads")
@@ -297,17 +442,23 @@ def run():
 
     tr, te = min(splits, key=distance_to_split)
     assert set(groups[tr]).isdisjoint(groups[te])
-    train, test = frame.iloc[tr].reset_index(drop=True), frame.iloc[te].reset_index(drop=True)
+    train_pool, test = frame.iloc[tr].reset_index(drop=True), frame.iloc[te].reset_index(drop=True)
+    anomalies, anomaly_bundle, training_inliers = anomaly_report(train_pool, test)
+    train = train_pool.loc[training_inliers].reset_index(drop=True)
+    train_positions = tr[training_inliers]
     y = np.log(train.unit_price)
-    x_train, x_test = train[FEATURES], test[FEATURES]
+    inputs = frame[FEATURES].copy()
+    inputs.loc[~frame.geocode_level.isin(["street", "ward"]), list(LOCAL_FEATURES)] = np.nan
+    x_train, x_test = inputs.iloc[train_positions].reset_index(drop=True), inputs.iloc[te].reset_index(drop=True)
     actual = test.unit_price.to_numpy()
-    print(f"Train {len(train)} / test {len(test)}, location groups separated", flush=True)
+    removed_anomalies = int((~training_inliers).sum())
+    print(f"Training pool {len(train_pool)}; removed {removed_anomalies} anomalies; fit {len(train)} / test {len(test)}", flush=True)
     references = train.groupby(["city", "district"]).unit_price.median()
     fallback = train.groupby("city").unit_price.median()
     baseline = test.set_index(["city", "district"]).index.map(references).to_numpy(dtype=float)
     ols_values, diagnostics = ols(train, test)
     predictions = {"Trung vị quận": np.where(np.isnan(baseline), test.city.map(fallback), baseline), "OLS": ols_values}
-    cv, _ = geo_folds(train, 4)
+    cv, _ = geo_folds(train, 5)
     tree = GridSearchCV(regression(DecisionTreeRegressor(random_state=SEED, min_samples_leaf=8)),
                         {"model__max_depth": [4, 7, 10]}, cv=cv, scoring=score, n_jobs=1)
     knn = GridSearchCV(regression(KNeighborsRegressor(weights="distance", n_jobs=1)),
@@ -343,23 +494,45 @@ def run():
         subset = frame[frame.city.eq(city)]
         analyses[city] = {"correlations": correlations(subset), "district_test": district_test(subset),
                           "association": apriori(subset), "clusters": clusters(subset)}
+    spatial_comparison, gwr_summary = gwr_report(train, test, x_train, x_test, predictions)
+    print("GWR selected bandwidth", gwr_summary["bandwidth_neighbors"], flush=True)
+    shap_summary = shap_summary_report(stack, x_test, test)
     result = {
-        "dataset_sha256": sha256(dataset.read_bytes()).hexdigest(), "unit": METRIC_UNIT, "train": len(train), "test": len(test),
-        "cv_folds": len(cv), "metrics": metrics, "ols": diagnostics, "statistics": analyses,
+        "dataset_sha256": sha256(dataset.read_bytes()).hexdigest(), "unit": METRIC_UNIT,
+        "train_pool": len(train_pool), "train": len(train), "removed_anomalies": removed_anomalies, "test": len(test),
+        "anomaly_filter": {"method": "Isolation Forest", "pool_samples": len(train_pool),
+                           "removed": removed_anomalies, "used_for_training": len(train)},
+        "cv_folds": len(cv), "metrics": metrics, "spatial_comparison": spatial_comparison,
+        "gwr": gwr_summary, "shap_summary": shap_summary, "ols": diagnostics, "statistics": analyses,
         "params": {"tree": tree.best_params_["model__max_depth"], "knn": knn.best_params_["model__n_neighbors"],
                    "ridge_alpha": float(stack.final_estimator_.alpha_)},
         "importance": sorted([{"feature": f, "delta_mae": float(v)} for f,v in zip(FEATURES, importance.importances_mean)],
                              key=lambda row: row["delta_mae"], reverse=True),
-        "error": error_groups(test, actual, stacked), "anomalies": anomaly_report(train, test),
+        "error": error_groups(test, actual, stacked), "anomalies": anomalies,
         "ablation": {"mae_with_amenities": float(mean_absolute_error(actual, predictions["Cây hồi quy"])),
                      "mae_without_amenities": float(mean_absolute_error(actual, np.exp(no_amenities.predict(x_test))))},
     }
-    publish(DATA / "model.joblib", lambda p: joblib.dump({"pipeline": stack, "features": FEATURES,
-                                                           "dataset_sha256": result["dataset_sha256"]}, p, compress=3))
-    publish(DATA / "results.json", lambda p: p.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf-8"))
+    publish(directory / "model.joblib", lambda p: joblib.dump({"pipeline": stack, "features": FEATURES,
+                                                           "dataset_sha256": result["dataset_sha256"],
+                                                           "anomaly": anomaly_bundle}, p, compress=3))
+    publish(directory / "results.json", lambda p: p.write_text(json.dumps(result, ensure_ascii=False, allow_nan=False), encoding="utf-8"))
     print(json.dumps({"test": len(test), "stacking_mae": round(metrics["all"][-1]["mae"], 2)}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--refresh-gis", action="store_true", help="Recalculate local GIS features before training.")
+    args = parser.parse_args()
     with threadpool_limits(limits=2):
-        run()
+        if args.refresh_gis:
+            with (DATA / "rentals.csv").open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            add_nearby_features(rows)
+            with TemporaryDirectory(dir=DATA) as tmp:
+                staged = Path(tmp)
+                write_rentals(staged / "rentals.csv", rows)
+                run(staged)
+                for name in ("model.joblib", "results.json", "rentals.csv"):
+                    (staged / name).replace(DATA / name)
+        else:
+            run()

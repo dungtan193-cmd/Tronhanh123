@@ -208,6 +208,9 @@ export default function BanDoChonViTri({
       ))}
 
       <div style={{ marginTop: 12 }}>
+        <p style={{ margin: '0 0 8px', color: '#475569', fontSize: 13 }}>
+          Bấm bản đồ để đặt ghim vị trí phòng; kéo ghim để điều chỉnh vị trí.
+        </p>
         <MapContainer
           center={
             position

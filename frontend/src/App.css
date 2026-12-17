@@ -1032,6 +1032,19 @@ button, input, select, textarea { font-family: inherit; }
 .rental-map-summary { margin: 0; color: #64748b; font-size: 14px; }
 .rental-map-summary[data-within-radius] { color: #1d4ed8; font-weight: 700; }
 .rental-map-summary[data-map-error] { color: #b91c1c; }
+.rental-map-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 0 20px 12px; color: #475569; background: #fff; font-size: 12px; }
+.rental-map-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.rental-map-legend i { display: inline-grid; place-items: center; flex: 0 0 auto; }
+.rental-map-legend-pin { width: 11px; height: 11px; border: 1px solid #0c583f; border-radius: 50% 50% 50% 2px; background: #198461; transform: rotate(-45deg); }
+.rental-map-legend-cluster { width: 20px; height: 20px; border: 1px solid #6c9f87; border-radius: 50%; background: #edf9f2; color: #174c37; font-size: 10px; font-style: normal; font-weight: 700; }
+.rental-map-legend-center { width: 11px; height: 11px; border: 2px solid #fff; border-radius: 50%; background: #1d4ed8; box-shadow: 0 0 0 1px #1d4ed8; }
+.rental-map-legend-radius { width: 18px; height: 12px; border: 1px solid #2563eb; border-radius: 50%; background: rgb(59 130 246 / 15%); }
+.gis-room-map-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 13px; padding: 10px 12px; border-bottom: 1px solid #cbd5e1; background: #fff; color: #334155; font-size: 12px; }
+.gis-room-map-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.gis-room-map-legend-item > i { display: inline-block; flex: 0 0 auto; width: 12px; height: 12px; border: 1px solid #fff; border-radius: 50%; box-shadow: 0 1px 4px #0005; }
+.gis-room-map-legend-home { width: 11px !important; height: 11px !important; border-color: #0c583f !important; border-radius: 50% 50% 50% 2px !important; background: #198461; transform: rotate(-45deg); }
+.gis-room-map-legend-item > .gis-room-map-legend-route { width: 20px; height: 0; border: 0; border-top: 3px solid #2563eb; border-radius: 0; box-shadow: none; }
+.gis-room-map-legend-item > .gis-room-map-legend-area { border-color: #2563eb; border-radius: 2px; background: rgb(37 99 235 / 25%); }
 
 .rental-radius-sweep {
   position: absolute;

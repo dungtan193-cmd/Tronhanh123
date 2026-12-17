@@ -10,7 +10,7 @@ const number = value => typeof value === 'number'
 const labels = {
   area: 'Diện tích', area_m2: 'Diện tích', city: 'Thành phố', district: 'Quận/huyện',
   kind: 'Loại phòng', center_km: 'Khoảng cách đến trung tâm', university_km: 'Cách trường đại học gần nhất',
-  universities_1km: 'Trường đại học trong 1 km', furnished: 'Có nội thất',
+  hospital_km: 'Cách bệnh viện gần nhất', furnished: 'Có nội thất',
   air_conditioned: 'Có điều hòa', private_bathroom: 'Có vệ sinh riêng', parking: 'Có chỗ để xe',
   year: 'Năm tham chiếu', month: 'Tháng tham chiếu', floors: 'Số tầng', bedrooms: 'Số phòng ngủ',
   length: 'Chiều dài', width: 'Chiều rộng', latitude: 'Vĩ độ', longitude: 'Kinh độ',
@@ -26,11 +26,11 @@ const labels = {
 const amenityFeatures = new Set(['furnished', 'air_conditioned', 'private_bathroom', 'parking'])
 
 function showValue(feature, value) {
-  if (value == null) return '—'
+  if (value == null) return 'Chưa đủ dữ liệu'
   if (typeof value === 'boolean') return value ? 'Có' : 'Không'
   if (amenityFeatures.has(feature) && (value === 0 || value === 1)) return value ? 'Có' : 'Không'
   if (['area', 'area_m2'].includes(feature) && typeof value === 'number') return `${number(value)} m²`
-  if (['center_km', 'university_km'].includes(feature) && typeof value === 'number') return `${number(value)} km`
+  if (['center_km', 'university_km', 'hospital_km'].includes(feature) && typeof value === 'number') return `${number(value)} km`
   if ((feature.endsWith('_m') || ['length', 'width'].includes(feature)) && typeof value === 'number') return `${number(value)} m`
   if (feature === 'city') return ({ hn: 'Hà Nội', hcm: 'TP. Hồ Chí Minh', dn: 'Đà Nẵng' })[value] || value
   if (feature === 'kind') return ({ room: 'Phòng trọ', apartment: 'Căn hộ', house: 'Nhà nguyên căn', other: 'Loại hình khác' })[value] || value
@@ -92,21 +92,9 @@ function RentalExplanation({ room, api }) {
   const [error, setError] = useState('')
   useEffect(() => {
     const controller = new AbortController()
-    const historic = Boolean(room.historic_rental)
-    const url = historic ? `${api}/api/rental-study/predict` : `${api}/api/rental-study/rooms/${room.id}/explanation`
-    const payload = historic ? {
-      city: room.city,
-      district: room.district,
-      street: room.street || '',
-      kind: room.kind || 'room',
-      area_m2: room.area,
-      amenities: Object.entries(room.amenities || {}).filter(([, included]) => included).map(([name]) => name),
-      explain: true
-    } : null
+    const collection = room.historic_rental ? 'listings' : 'rooms'
+    const url = `${api}/api/rental-study/${collection}/${encodeURIComponent(room.id)}/explanation`
     fetch(url, {
-      method: historic ? 'POST' : 'GET',
-      headers: historic ? { 'Content-Type': 'application/json' } : undefined,
-      body: historic ? JSON.stringify(payload) : undefined,
       credentials: 'include',
       cache: 'no-store', signal: controller.signal
     }).then(readResponse).then(data => {
@@ -115,7 +103,7 @@ function RentalExplanation({ room, api }) {
       if (!controller.signal.aborted) setError(reason.message || 'Không tải được phần giải thích giá.')
     })
     return () => controller.abort()
-  }, [api, room])
+  }, [api, room.id, room.historic_rental])
 
   if (error) return <p className="price-explanation-error" role="alert">Chưa thể phân tích phòng này: {error}</p>
   if (!result) return <p role="status">Đang phân tích mức giá của phòng…</p>
@@ -136,13 +124,19 @@ function RentalExplanation({ room, api }) {
     }
   })
   if (rows.length) rows[0].clipping_adjustment = estimate - current
-  const isHistoric = Boolean(room.historic_rental)
+  const place = { street: 'đường', ward: 'phường/xã' }[result.location_level]
   return <>
     <p className="price-explanation-source">Mô hình giá thuê từ bộ dữ liệu lịch sử 5.000 tin tại Hà Nội, TP. Hồ Chí Minh và Đà Nẵng.</p>
     <p>Giá tin đang xem: <strong>{money(room.price)}/tháng</strong> · Giá mô hình dự báo: <strong>{money(estimate)}/tháng</strong></p>
-    <p>{isHistoric
-      ? `Địa điểm được đối chiếu theo ${result.location_level === 'street' ? 'đường có dữ liệu' : 'mức trung vị quận/huyện'}.`
-      : `Địa điểm đối chiếu theo ${result.location_level === 'street' ? 'đường có dữ liệu' : 'mức trung vị quận/huyện'}; tiện ích được nhận diện từ nội dung tin${result.used_listing_amenities ? '.' : ' và không có tiện ích nào được nhận diện.'}`}</p>
+    {result.anomaly?.flagged && !room.historic_rental && <div className="price-explanation-anomaly" role="status">
+      <strong>Lưu ý: giá tin này khác biệt so với dữ liệu tham khảo.</strong>
+      <span>Isolation Forest phát hiện tổ hợp đơn giá, diện tích và khu vực ít gặp trong dữ liệu lịch sử. Đây không phải kết luận tin sai; hãy kiểm tra lại giá và thông tin phòng.</span>
+    </div>}
+    <p>{place
+      ? `Khoảng cách và số tiện ích được tính từ điểm đại diện của ${place} trên bản đồ. Dữ liệu lấy từ OpenStreetMap; khoảng cách tính theo đường chim bay, các tiện ích được đếm trong bán kính 1 km.`
+      : 'Vị trí chỉ xác định đến quận/huyện. Chưa đủ dữ liệu để đo các tiện ích quanh phòng.'}
+      {!room.historic_rental && ' Tiện nghi trong phòng được nhận diện từ nội dung tin.'}</p>
+    {rows.some(row => row.feature_value == null) && <p className="price-explanation-note">Với yếu tố thiếu dữ liệu, mô hình dùng giá trị trung vị trong tập huấn luyện để dự báo.</p>}
     <FeatureTable rows={[...rows].sort((a, b) => Math.abs(b.shap_vnd) - Math.abs(a.shap_vnd))} />
     <h3>Biểu đồ các yếu tố làm thay đổi giá</h3>
     <Waterfall rows={chartLabels(rows)} />

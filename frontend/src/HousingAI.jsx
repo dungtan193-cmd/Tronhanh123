@@ -142,5 +142,10 @@ function Summary({rows}) {
             Giảm giá dự báo ← 0 đ → Tăng giá dự báo
         </text>
     </svg>
+    <div style={{display:'flex',flexWrap:'wrap',gap:'8px 18px',marginTop:8,fontSize:13,color:'#475569'}} aria-label="Chú giải biểu đồ SHAP">
+        <span><i style={{display:'inline-block',width:11,height:11,marginRight:6,borderRadius:'50%',background:'#2563eb'}}/>Yếu tố làm giảm giá dự báo</span>
+        <span><i style={{display:'inline-block',width:11,height:11,marginRight:6,borderRadius:'50%',background:'#dc2626'}}/>Yếu tố làm tăng giá dự báo</span>
+        <span>Mỗi chấm là một tin kiểm thử</span>
+    </div>
  );
 }

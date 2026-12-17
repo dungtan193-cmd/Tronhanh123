@@ -1,5 +1,6 @@
 """Prepare the shared, anonymized rental dataset with offline GIS features."""
 from collections import Counter, defaultdict
+from contextlib import closing
 import argparse
 import csv
 from datetime import date
@@ -65,10 +66,12 @@ CITIES = {
     },
 }
 KINDS = {"room": "Phòng trọ", "apartment": "Căn hộ", "house": "Nhà nguyên căn", "other": "Loại hình khác"}
+NEARBY_FEATURES = ("hospital_km", "schools_1km", "bus_stops_1km", "parks_1km")
+LOCAL_FEATURES = ("university_km", "universities_1km", *NEARBY_FEATURES)
 FIELDS = [
     "id", "city", "district", "ward", "street", "kind", "posted_at", "year", "month",
     "price_vnd", "area_m2", "unit_price", *AMENITIES, "latitude", "longitude",
-    "geocode_level", "center_km", "university_km", "university_name", "universities_1km",
+    "geocode_level", "center_km", "university_km", "university_name", "universities_1km", *NEARBY_FEATURES,
 ]
 
 
@@ -347,6 +350,61 @@ def geocode(rows, boundaries, roads, wards, campuses):
     return {city: [name for name, _ in index[0]] for city, index in indexes.items()}
 
 
+def add_nearby_features(rows):
+    """Read one PostGIS snapshot per batch. Identical coordinates share the same GIS measurements."""
+    from database.connection import ket_noi_db
+    from psycopg2.extras import execute_values
+
+    coordinates = {}
+    for row in rows:
+        row.update(dict.fromkeys(NEARBY_FEATURES))
+        if row["geocode_level"] in ("street", "ward") and row["longitude"] not in (None, "") and row["latitude"] not in (None, ""):
+            point = (float(row["longitude"]), float(row["latitude"]))
+            coordinates.setdefault(point, []).append(row)
+    if not coordinates:
+        return
+
+    conn = ket_noi_db()
+    if conn is None:
+        raise RuntimeError("Không kết nối được PostGIS để tính tiện ích.")
+    with closing(conn), conn, conn.cursor() as cursor:
+        conn.set_session(isolation_level="REPEATABLE READ", readonly=True)
+        for city in {r["city"] for group in coordinates.values() for r in group}:
+            cursor.execute("""
+                SELECT count(DISTINCT category) FROM osm_pois
+                WHERE category IN ('hospital','school','bus_stop','park')
+                  AND geom && ST_MakeEnvelope(%s,%s,%s,%s,4326)
+            """, CITIES[city]["bounds"])
+            if cursor.fetchone()[0] != 4:
+                raise ValueError(f"Thiếu lớp dữ liệu tiện ích tại {city}.")
+        measurements = execute_values(cursor, """
+            WITH locations(lon, lat) AS (VALUES %s),
+            points AS (SELECT lon, lat, ST_SetSRID(ST_MakePoint(lon, lat),4326)::geography AS g FROM locations)
+            SELECT lon, lat, hospital.km, counts.schools, counts.stops, counts.parks
+            FROM points CROSS JOIN LATERAL (
+                SELECT ST_Distance(p.geom::geography, points.g) / 1000 AS km
+                FROM osm_pois p WHERE p.category = 'hospital' AND p.geom IS NOT NULL
+                ORDER BY p.geom::geography <-> points.g LIMIT 1
+            ) hospital CROSS JOIN LATERAL (
+                SELECT count(*) FILTER (WHERE category='school') AS schools,
+                       count(*) FILTER (WHERE category='bus_stop') AS stops,
+                       count(*) FILTER (WHERE category='park') AS parks
+                FROM osm_pois WHERE category IN ('school','bus_stop','park')
+                  AND ST_DWithin(geom::geography, points.g, 1000)
+            ) counts
+        """, list(coordinates), page_size=500, fetch=True)
+    for lon, lat, km, schools, stops, parks in measurements:
+        for row in coordinates[(float(lon), float(lat))]:
+            row.update(hospital_km=round(km, 3), schools_1km=schools, bus_stops_1km=stops, parks_1km=parks)
+
+
+def write_rentals(path, rows):
+    with path.open("w", newline="", encoding="utf-8-sig") as stream:
+        writer = csv.DictWriter(stream, fieldnames=FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def publish(path, write):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
@@ -389,12 +447,8 @@ def prepare():
         "total": len(rows),
     }
     print(summary["geocoding"], flush=True)
-    def write_rows(path):
-        with path.open("w", newline="", encoding="utf-8-sig") as stream:
-            writer = csv.DictWriter(stream, fieldnames=FIELDS)
-            writer.writeheader()
-            writer.writerows(rows)
-    publish(DATA / "rentals.csv", write_rows)
+    add_nearby_features(rows)
+    publish(DATA / "rentals.csv", lambda path: write_rentals(path, rows))
     publish(DATA / "source.json", lambda p: p.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"))
 
 

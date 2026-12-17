@@ -135,6 +135,7 @@
 .price-explanation-content h3 { margin: 22px 0 10px; font-size: 17px; }
 .price-explanation-source,
 .price-explanation-note { color: var(--rental-muted); font-size: 13px; line-height: 1.6; }
+.price-explanation-anomaly { display: grid; gap: 4px; margin: 12px 0; padding: 12px 14px; border: 1px solid #f1ca83; border-radius: 8px; background: #fff8e8; color: #704500; font-size: 14px; line-height: 1.5; }
 .price-explanation-error { color: #a92b34; }
 .price-explanation-table-wrap { overflow-x: auto; }
 .price-explanation-table { width: 100%; border-collapse: collapse; font-size: 14px; }

@@ -123,10 +123,10 @@ Bộ dùng chung lấy giá từ tin rao cho thuê lịch sử. Ngày lấy, s�
 | Môn | Quy trình đưa vào web |
 |---|---|
 | Phân tích và trực quan hóa dữ liệu | Lọc theo thành phố, quận, loại hình và giá. Xem histogram thường/log, boxplot, treemap, xu hướng năm và ma trận tương quan. So sánh đơn giá giữa các quận bằng Kruskal–Wallis và Mann–Whitney có hiệu chỉnh Holm. Kiểm định Pearson và Spearman trên các tọa độ phân biệt. Apriori thử support 5%, 10%, 15%, giới hạn tập mục ở 3 và xếp luật giá theo lift. |
-| GIS | Đối chiếu tên đường hoặc phường trong quận lịch sử, sau đó dùng điểm đại diện của quận nếu cần. Tính Haversine tới landmark thành phố và tới cơ sở đại học gần nhất, đếm đại học trong 1 km. Bản đồ đơn giá trung vị chỉ tô ô có ít nhất 10 tin định vị tới cấp đường hoặc phường. K-means phân cụm riêng từng thành phố trên tọa độ và log đơn giá đã chuẩn hóa. |
-| Học máy nâng cao | Chia 4.000 train và 1.000 test theo nhóm vị trí, với ba thành phố có mặt ở cả hai tập. So với mốc trung vị quận trên train, OLS, cây hồi quy, k-NN và ba mô hình boosting. Stacking dùng các dự báo ngoài mẫu để khớp Ridge. API trả đơn giá, giá tháng và tùy chọn TreeSHAP trên log đơn giá. Sai số báo cáo chung và theo thành phố. Isolation Forest đánh dấu tin khác biệt để xem lại. |
+| GIS | Đối chiếu tên đường hoặc phường trong quận lịch sử, sau đó dùng điểm đại diện của quận nếu cần. Tính Haversine tới landmark thành phố và tới cơ sở đại học gần nhất, đếm đại học trong 1 km. Bổ sung khoảng cách tới bệnh viện gần nhất và số trường học, điểm dừng xe buýt, công viên trong 1 km từ OpenStreetMap/PostGIS. Bản đồ đơn giá trung vị chỉ tô ô có ít nhất 10 tin định vị tới cấp đường hoặc phường. K-means phân cụm riêng từng thành phố trên tọa độ và log đơn giá đã chuẩn hóa. |
+| Học máy nâng cao | Chia 4.000 tin vào tập huấn luyện ban đầu và 1.000 tin kiểm thử theo nhóm vị trí, với ba thành phố có mặt ở cả hai tập. Isolation Forest học trên tập huấn luyện, lọc các tin bất thường trước khi huấn luyện giá và đánh dấu tin khác biệt trong tập kiểm thử; trang chi tiết cảnh báo thận trọng nếu tin đăng có tổ hợp giá, diện tích và khu vực ít gặp. So sánh mốc trung vị quận, OLS, cây hồi quy, k-NN, XGBoost, LightGBM, CatBoost và Stacking (RidgeCV) bằng MAE, RMSE, R²; chọn tham số và tạo dự báo ngoài mẫu bằng kiểm định chéo 5-Fold theo nhóm vị trí. Đối chiếu GWR cục bộ trên cùng các tin kiểm thử định vị tới cấp đường/phường, chọn số láng giềng bằng 5-Fold. API trả đơn giá, giá tháng và TreeSHAP. Trang chi tiết phòng có Waterfall theo từng tin; Trung tâm phân tích có Summary Plot tổng hợp trên mẫu kiểm thử. |
 
-CSV có mã mẫu, nơi chốn cấp thành phố/quận/phường/đường, loại hình, ngày/năm/tháng, giá tháng, diện tích, đơn giá, cờ tiện ích, tọa độ đại diện, cấp định vị, khoảng cách và số trường. Tiêu đề tự do, số nhà, số điện thoại và danh tính người đăng được loại khỏi dữ liệu công bố. Ranh giới quận theo bản đồ năm 2020. Đường và trường từ ảnh chụp OpenStreetMap ngày 28/11/2026, nên mức độ định vị và tiện ích có thể khác tại thời điểm tin được đăng. [geoBoundaries ADM2, CC BY 3.0 IGO](https://www.geoboundaries.org/api/current/gbOpen/VNM/ADM2/) · [OpenStreetMap, ODbL](https://www.openstreetmap.org/copyright)
+CSV có mã mẫu, nơi chốn cấp thành phố/quận/phường/đường, loại hình, ngày/năm/tháng, giá tháng, diện tích, đơn giá, cờ tiện ích, tọa độ đại diện, cấp định vị, khoảng cách và số tiện ích. Tiêu đề tự do, số nhà, số điện thoại và danh tính người đăng được loại khỏi dữ liệu công bố. Ranh giới quận theo bản đồ năm 2020. Đường, trường và tiện ích lấy từ OpenStreetMap, nên các địa điểm phản ánh dữ liệu bản đồ hiện có, không khẳng định đúng lịch sử lúc tin đăng. Tin chỉ định vị tới cấp quận không có chỉ số tiện ích cục bộ. [geoBoundaries ADM2, CC BY 3.0 IGO](https://www.geoboundaries.org/api/current/gbOpen/VNM/ADM2/) · [OpenStreetMap, ODbL](https://www.openstreetmap.org/copyright)
 
 #### Chạy lại phần phân tích
 
@@ -136,6 +136,14 @@ Website đọc bốn tệp đã chuẩn bị trong `data/housing/rentals/`. Quy 
 .\venv\Scripts\python.exe -m backend.rental_study_data
 .\.venv\Scripts\python.exe -m backend.ml_advanced.rental_study
 ```
+
+Nếu bộ CSV 5.000 tin đã có sẵn và chỉ muốn tính lại tiện ích từ PostGIS rồi huấn luyện lại, chạy lệnh sau thay cho hai lệnh trên.
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.ml_advanced.rental_study --refresh-gis
+```
+
+Tọa độ đại diện của đường/phường vẫn là xấp xỉ.
 
 Để kiểm tra, mở trang và đổi thành phố, lọc quận, bật lớp cụm GIS, rồi nhập quận, đường, loại hình và diện tích vào tab Học máy. Với diện tích 0, API từ chối đầu vào. Khi tên đường không khớp, dự báo dùng đặc trưng khoảng cách trung vị của các tin trong quận và hiện rõ mức này. Có thể đối chiếu bảng SHAP bằng cách cộng giá nền và các đóng góp trên log đơn giá. Codex hỗ trợ triển khai, đối chiếu barem và kiểm tra kết quả.
 

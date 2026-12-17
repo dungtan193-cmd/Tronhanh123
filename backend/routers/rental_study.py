@@ -13,7 +13,9 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field
 
-from backend.rental_study_data import AMENITIES, CITIES, DATA, KINDS, district_key, key, rental_kind, street_key, within
+from backend.rental_study_data import (
+    AMENITIES, CITIES, DATA, KINDS, LOCAL_FEATURES, NEARBY_FEATURES, district_key, key, rental_kind, street_key, within,
+)
 from database.connection import ket_noi_db
 
 router = APIRouter(prefix="/api/rental-study", tags=["Dữ liệu thuê ba thành phố"])
@@ -85,7 +87,7 @@ def city_data(city: str):
     rows = city_rows(city, frame)
     fields = ["id", "district", "ward", "street", "kind", "posted_at", "year", "price_vnd", "area_m2",
               "unit_price", "latitude", "longitude", "geocode_level", "center_km", "university_km",
-              "university_name", "universities_1km"]
+              "university_name", "universities_1km", *NEARBY_FEATURES]
     # Pandas serializes unavailable coordinates as JSON null.
     return {
         "districts": sorted(rows.district.unique()),
@@ -94,13 +96,17 @@ def city_data(city: str):
     }
 
 
-@router.get("/listings/{listing_id}")
-def reference_listing(listing_id: str):
-    frame, _ = dataset()
+def listing_row(frame, listing_id):
     matching = frame.loc[frame.id.eq(listing_id)]
     if matching.empty:
         raise HTTPException(404, "Không tìm thấy tin thuê tham khảo này.")
-    row = matching.iloc[0]
+    return matching.iloc[0]
+
+
+@router.get("/listings/{listing_id}")
+def reference_listing(listing_id: str):
+    frame, _ = dataset()
+    row = listing_row(frame, listing_id)
     kind = KINDS[row.kind]
     city_name = CITIES[row.city]["label"]
     address = ", ".join(dict.fromkeys(
@@ -127,10 +133,7 @@ def reference_listing(listing_id: str):
 @router.get("/listings/{listing_id}/nearby")
 def reference_nearby(listing_id: str, radius_m: int = Query(1000, ge=100, le=5000)):
     frame, _ = dataset()
-    matching = frame.loc[frame.id.eq(listing_id)]
-    if matching.empty:
-        raise HTTPException(404, "Không tìm thấy tin thuê tham khảo này.")
-    row = matching.iloc[0]
+    row = listing_row(frame, listing_id)
     if pd.isna(row.latitude) or pd.isna(row.longitude):
         return {"radius_m": radius_m, "total": 0, "data": []}
 
@@ -170,6 +173,9 @@ def city_results(city: str):
     return {
         **result["statistics"][city], "metrics": result["metrics"][city], "all_metrics": result["metrics"]["all"],
         "train": result["train"], "test": result["test"], "params": result["params"], "cv_folds": result["cv_folds"],
+        "spatial_comparison": result.get("spatial_comparison", {}).get(city), "gwr": result.get("gwr"),
+        "shap_summary": result.get("shap_summary", {}).get(city),
+        "anomaly_filter": result.get("anomaly_filter"),
         "ols": result["ols"], "importance": result["importance"], "ablation": result["ablation"],
         "anomalies": result["anomalies"][city],
         "errors": {k: [r for r in groups if r["city"] == city] for k, groups in result["error"]["groups"].items()},
@@ -194,15 +200,17 @@ def rental_features(payload, frame, names):
     if district_rows.empty or payload.kind not in KINDS or set(payload.amenities).difference(AMENITIES):
         raise HTTPException(422, "Kiểm tra quận/huyện, loại hình và tiện ích.")
     street = street_key(payload.street.split(",")[0]) if payload.street.strip() else ""
-    matching = district_rows.loc[district_rows.street.fillna("").map(street_key).eq(street)] if street else district_rows.iloc[:0]
+    matching = district_rows.loc[
+        district_rows.geocode_level.eq("street") & district_rows.street.fillna("").map(street_key).eq(street)
+    ] if street else district_rows.iloc[:0]
     coords = matching if not matching.empty else district_rows
     features = {
         "city": payload.city, "district": payload.district, "kind": payload.kind,
         "area_m2": payload.area_m2, "year": round(float(rows.year.median())), "month": round(float(rows.month.median())),
         **{k: int(k in payload.amenities) for k in AMENITIES},
     }
-    for field in ("center_km", "university_km", "universities_1km"):
-        column = coords[field].dropna()
+    for field in ("center_km", *LOCAL_FEATURES):
+        column = (coords if field == "center_km" else matching)[field].dropna()
         features[field] = float(column.median()) if not column.empty else np.nan
     return pd.DataFrame([features], columns=names), "street" if not matching.empty else "district_median"
 
@@ -240,21 +248,58 @@ def explain_stack(pipeline, frame):
     }
 
 
-@router.post("/predict")
-def predict(payload: RentalInput):
-    frame, digest = dataset()
+def model_for_dataset(digest):
     path = existing("model.joblib")
     model = read_model(path, path.stat().st_mtime_ns)
     if digest != model["dataset_sha256"]:
         raise HTTPException(503, "Mô hình cần được huấn luyện lại theo phiên bản dữ liệu mới.")
-    inputs, level = rental_features(payload, frame, model["features"])
-    pipeline = model["pipeline"]
+    return model
+
+
+def price_estimate(pipeline, inputs, level, explain):
     unit_price = float(np.exp(pipeline.predict(inputs)[0]))
     return {
-        "model": "Stacking", "unit_price": round(unit_price, 2), "monthly_price": round(unit_price * 1000 * payload.area_m2),
+        "model": "Stacking", "unit_price": round(unit_price, 2), "monthly_price": round(unit_price * 1000 * inputs.area_m2.iloc[0]),
         "reference_year": int(inputs.year.iloc[0]), "location_level": level,
-        "explanation": explain_stack(pipeline, inputs) if payload.explain else None,
+        "explanation": explain_stack(pipeline, inputs) if explain else None,
     }
+
+
+def score_listing_anomaly(model_bundle, city, district, area_m2, price_vnd):
+    anomaly = model_bundle.get("anomaly")
+    if not anomaly or area_m2 <= 0 or price_vnd <= 0:
+        return None
+    unit_price = float(price_vnd) / 1000 / float(area_m2)
+    reference = anomaly["district_medians"].get((city, district), anomaly["city_medians"].get(city))
+    if not reference or unit_price <= 0:
+        return None
+    features = np.array([[np.log(unit_price), np.log(float(area_m2)), np.log(unit_price / reference)]])
+    score = float(anomaly["estimator"].decision_function(features)[0])
+    return {
+        "flagged": score < anomaly["threshold"],
+        "score": round(score, 5),
+        "unit_price": round(unit_price, 2),
+        "district_reference": round(float(reference), 2),
+    }
+
+
+@router.post("/predict")
+def predict(payload: RentalInput):
+    frame, digest = dataset()
+    model = model_for_dataset(digest)
+    inputs, level = rental_features(payload, frame, model["features"])
+    return price_estimate(model["pipeline"], inputs, level, payload.explain)
+
+
+@router.get("/listings/{listing_id}/explanation")
+def explain_reference_listing(listing_id: str):
+    frame, digest = dataset()
+    row = listing_row(frame, listing_id)
+    model = model_for_dataset(digest)
+    inputs = frame.loc[[row.name], model["features"]].copy()
+    if row.geocode_level not in ("street", "ward"):
+        inputs.loc[:, list(LOCAL_FEATURES)] = np.nan
+    return price_estimate(model["pipeline"], inputs, row.geocode_level, True)
 
 
 def _city_for_room(address, district, latitude, longitude):
@@ -285,7 +330,7 @@ def explain_user_room(room_id: int, request: Request):
     with closing(conn), conn.cursor() as cursor:
         cursor.execute("""
             SELECT title, address, district, area, latitude, longitude, description,
-                   status, is_active, COALESCE(to_jsonb(r)->>'dataset_batch' = 'HOUSING_1000_V1', FALSE), user_id
+                   status, is_active, COALESCE(to_jsonb(r)->>'dataset_batch' = 'HOUSING_1000_V1', FALSE), user_id, price
             FROM rooms AS r WHERE id = %s
         """, (room_id,))
         row = cursor.fetchone()
@@ -301,7 +346,7 @@ def explain_user_room(room_id: int, request: Request):
     if city is None:
         raise HTTPException(422, "Chưa xác định được thành phố từ địa chỉ hoặc tọa độ tin đăng.")
 
-    frame, _ = dataset()
+    frame, digest = dataset()
     districts = frame.loc[frame.city.eq(city), "district"].dropna().unique()
     selected_district = next((name for name in districts if district_key(name) == district_key(district or "")), None)
     if selected_district is None:
@@ -315,5 +360,8 @@ def explain_user_room(room_id: int, request: Request):
     payload = RentalInput(city=city, district=selected_district, street="", kind=kind,
                           area_m2=float(area), amenities=amenities, explain=True)
     result = predict(payload)
+    result["anomaly"] = score_listing_anomaly(
+        model_for_dataset(digest), city, selected_district, float(area), float(row[11] or 0),
+    )
     return {**result, "city": city, "district": selected_district,
             "kind": kind, "used_listing_amenities": bool(amenities)}
