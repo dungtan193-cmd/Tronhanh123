@@ -65,6 +65,10 @@
 .rs-panel h2 { margin: 0 0 5px; line-height: 1.3; font-size: 1.13rem; }
 .rs-wide { grid-column: 1 / -1; }
 .rs-note { color: var(--rs-muted); font-size: .85rem; line-height: 1.5; margin: 7px 0 11px; }
+.rs-chart-hint { margin: 8px 0; padding: 9px 11px; border-left: 3px solid #127252; border-radius: 5px; background: #f1f7f4; color: var(--rs-ink); font-size: .86rem; line-height: 1.5; }
+.rs-method { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--rs-line); color: var(--rs-muted); font-size: .86rem; line-height: 1.5; }
+.rs-method summary { width: fit-content; color: var(--rs-green); font-weight: 700; cursor: pointer; }
+.rs-method p { margin: 8px 0; }
 .rs-shap-summary { display: block; width: 100%; height: auto; overflow: visible; }
 .rs-inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 8px; }
 .rental-study .rs-check { display: flex; min-height: 40px; align-items: center; gap: 6px; color: var(--rs-ink); }

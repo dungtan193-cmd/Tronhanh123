@@ -176,11 +176,52 @@ def city_results(city: str):
         "spatial_comparison": result.get("spatial_comparison", {}).get(city), "gwr": result.get("gwr"),
         "shap_summary": result.get("shap_summary", {}).get(city),
         "anomaly_filter": result.get("anomaly_filter"),
-        "ols": result["ols"], "importance": result["importance"], "ablation": result["ablation"],
+        "ols": result["ols"],
         "anomalies": result["anomalies"][city],
         "errors": {k: [r for r in groups if r["city"] == city] for k, groups in result["error"]["groups"].items()},
         "largest_errors": [r for r in result["error"]["largest"] if r["city"] == city],
         "predictions": [r for r in result["error"]["points"] if r["city"] == city],
+    }
+
+
+@router.get("/cities/{city}/price-anomalies")
+def city_price_anomalies(city: str):
+    """Score the city's historical listings with the fitted Isolation Forest."""
+    frame, digest = dataset()
+    rows = city_rows(city, frame).copy()
+    anomaly = model_for_dataset(digest).get("anomaly")
+    if not anomaly:
+        raise HTTPException(503, "Mô hình Isolation Forest chưa sẵn sàng.")
+
+    references = rows.set_index(["city", "district"]).index.map(anomaly["district_medians"]).to_numpy(dtype=float)
+    fallback = rows["city"].map(anomaly["city_medians"]).to_numpy(dtype=float)
+    references = np.where(np.isfinite(references), references, fallback)
+    unit_prices = rows["unit_price"].to_numpy(dtype=float)
+    areas = rows["area_m2"].to_numpy(dtype=float)
+    valid = np.isfinite(unit_prices) & (unit_prices > 0) & np.isfinite(areas) & (areas > 0) & np.isfinite(references) & (references > 0)
+
+    inputs = np.column_stack((
+        np.log(unit_prices[valid]),
+        np.log(areas[valid]),
+        np.log(unit_prices[valid] / references[valid]),
+    ))
+    scores = anomaly["estimator"].decision_function(inputs)
+    threshold = float(anomaly["threshold"])
+    flagged = rows.loc[valid, [
+        "id", "district", "ward", "street", "kind", "posted_at", "price_vnd", "area_m2", "unit_price",
+    ]].copy()
+    flagged["district_reference"] = references[valid]
+    flagged["deviation_percent"] = (unit_prices[valid] / references[valid] - 1) * 100
+    flagged["score"] = scores
+    flagged = flagged.loc[flagged["score"] < threshold].sort_values("score")
+
+    return {
+        "algorithm": "Isolation Forest",
+        "threshold": threshold,
+        "total_evaluated": int(valid.sum()),
+        "flagged": len(flagged),
+        "features": ["log đơn giá/m²", "log diện tích", "log tỷ lệ đơn giá so với trung vị quận/huyện"],
+        "data": json.loads(flagged.to_json(orient="records", force_ascii=False)),
     }
 
 
