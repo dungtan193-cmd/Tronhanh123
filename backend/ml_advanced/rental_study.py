@@ -15,20 +15,16 @@ from lightgbm import LGBMRegressor
 import numpy as np
 import pandas as pd
 from scipy import stats
-from sklearn.base import clone
 from sklearn.cluster import KMeans
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import IsolationForest, StackingRegressor
 from sklearn.impute import SimpleImputer
-from sklearn.inspection import permutation_importance
 from sklearn.linear_model import RidgeCV
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, silhouette_score
-from sklearn.model_selection import GridSearchCV, StratifiedGroupKFold
+from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.neighbors import BallTree
-from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.tree import DecisionTreeRegressor
 import statsmodels.formula.api as smf
 from statsmodels.stats.diagnostic import het_breuschpagan
 from statsmodels.stats.multitest import multipletests
@@ -86,10 +82,6 @@ def geo_folds(data, n):
     groups = geo_groups(data)
     splitter = StratifiedGroupKFold(n_splits=n, shuffle=True, random_state=SEED)
     return list(splitter.split(data, data.city, groups)), groups
-
-
-def score(estimator, X, y):
-    return -mean_absolute_error(np.exp(y), np.exp(estimator.predict(X)))
 
 
 def measures(actual, predicted):
@@ -453,19 +445,9 @@ def run(directory=DATA):
     actual = test.unit_price.to_numpy()
     removed_anomalies = int((~training_inliers).sum())
     print(f"Training pool {len(train_pool)}; removed {removed_anomalies} anomalies; fit {len(train)} / test {len(test)}", flush=True)
-    references = train.groupby(["city", "district"]).unit_price.median()
-    fallback = train.groupby("city").unit_price.median()
-    baseline = test.set_index(["city", "district"]).index.map(references).to_numpy(dtype=float)
-    ols_values, diagnostics = ols(train, test)
-    predictions = {"Trung vị quận": np.where(np.isnan(baseline), test.city.map(fallback), baseline), "OLS": ols_values}
+    _, diagnostics = ols(train, test)
+    predictions = {}
     cv, _ = geo_folds(train, 5)
-    tree = GridSearchCV(regression(DecisionTreeRegressor(random_state=SEED, min_samples_leaf=8)),
-                        {"model__max_depth": [4, 7, 10]}, cv=cv, scoring=score, n_jobs=1)
-    knn = GridSearchCV(regression(KNeighborsRegressor(weights="distance", n_jobs=1)),
-                        {"model__n_neighbors": [10, 25, 45]}, cv=cv, scoring=score, n_jobs=1)
-    for name, tuning in (("Cây hồi quy", tree), ("k-NN", knn)):
-        tuning.fit(x_train, y)
-        predictions[name] = np.exp(tuning.predict(x_test))
     base = [
         ("xgb", regression(XGBRegressor(n_estimators=130, max_depth=4, learning_rate=0.045, subsample=0.9,
                                         colsample_bytree=0.9, random_state=SEED, n_jobs=1))),
@@ -481,9 +463,6 @@ def run(directory=DATA):
     stacked = np.exp(stack.predict(x_test))
     predictions["Stacking"] = stacked
     print("Fit models. Evaluating statistical tests, association rules and spatial clusters", flush=True)
-    importance = permutation_importance(stack, x_test, np.log(actual), scoring=score, random_state=SEED, n_repeats=3, n_jobs=1)
-    no_amenities = regression(clone(tree.best_estimator_.named_steps["model"]), [c for c in NUMERIC if c not in AMENITIES])
-    no_amenities.fit(x_train, y)
     metrics = {}
     for city in ("all", *CITIES):
         mask = np.ones(len(test), dtype=bool) if city == "all" else test.city.eq(city).to_numpy()
@@ -504,13 +483,8 @@ def run(directory=DATA):
                            "removed": removed_anomalies, "used_for_training": len(train)},
         "cv_folds": len(cv), "metrics": metrics, "spatial_comparison": spatial_comparison,
         "gwr": gwr_summary, "shap_summary": shap_summary, "ols": diagnostics, "statistics": analyses,
-        "params": {"tree": tree.best_params_["model__max_depth"], "knn": knn.best_params_["model__n_neighbors"],
-                   "ridge_alpha": float(stack.final_estimator_.alpha_)},
-        "importance": sorted([{"feature": f, "delta_mae": float(v)} for f,v in zip(FEATURES, importance.importances_mean)],
-                             key=lambda row: row["delta_mae"], reverse=True),
+        "params": {"ridge_alpha": float(stack.final_estimator_.alpha_)},
         "error": error_groups(test, actual, stacked), "anomalies": anomalies,
-        "ablation": {"mae_with_amenities": float(mean_absolute_error(actual, predictions["Cây hồi quy"])),
-                     "mae_without_amenities": float(mean_absolute_error(actual, np.exp(no_amenities.predict(x_test))))},
     }
     publish(directory / "model.joblib", lambda p: joblib.dump({"pipeline": stack, "features": FEATURES,
                                                            "dataset_sha256": result["dataset_sha256"],
