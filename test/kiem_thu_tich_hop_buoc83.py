@@ -75,11 +75,11 @@ check('Danh sách phòng', '/api/rooms', is_list)
 check('Phân trang mặc định', '/api/rooms/paged?page=1&limit=6&keyword=&district=&price_range=all&area_range=all&room_type=all&sort=new', is_paged)
 check('Phân trang lọc giá', '/api/rooms/paged?page=1&limit=6&price_range=under3&area_range=all&room_type=all&sort=low', is_paged)
 check('Thống kê phòng', '/api/rooms/stats', is_stats)
-check('KNN dự đoán giá', '/api/rooms/predict-price?area=25&district=', is_prediction, expected=(200, 422))
-check('KNN kiểm tra diện tích sai', '/api/rooms/predict-price?area=0', lambda b: (False, 'API phải từ chối diện tích sai'), expected=(422,))
+check('Dự đoán giá phòng', '/api/rooms/predict-price?area=25&district=', is_prediction, expected=(200, 422))
+check('Kiểm tra diện tích sai', '/api/rooms/predict-price?area=0', lambda b: (False, 'API phải từ chối diện tích sai'), expected=(422,))
 # Đối với diện tích sai, 422 là kết quả mong đợi chứ không phải thiếu dữ liệu.
 if results[-1][0] == 'SKIP' and 'HTTP 422' in results[-1][2]:
-    results[-1] = ('PASS', 'KNN kiểm tra diện tích sai', 'Máy chủ trả HTTP 422 đúng như mong đợi')
+    results[-1] = ('PASS', 'Kiểm tra diện tích sai', 'Máy chủ trả HTTP 422 đúng như mong đợi')
 
 if USER and PASSWORD:
     try:
@@ -107,5 +107,5 @@ passed = sum(x[0] == 'PASS' for x in results)
 failed = sum(x[0] == 'FAIL' for x in results)
 skipped = sum(x[0] == 'SKIP' for x in results)
 print(f'\nTỔNG: {passed} PASS, {failed} FAIL, {skipped} SKIP')
-print('Ghi chú: SKIP ở KNN có thể do chưa đủ 3 tin đã duyệt hợp lệ.')
+print('Ghi chú: SKIP kiểm tra dự đoán giá có thể do chưa đủ 3 tin đã duyệt hợp lệ.')
 sys.exit(1 if failed else 0)

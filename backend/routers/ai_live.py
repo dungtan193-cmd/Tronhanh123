@@ -8,11 +8,8 @@ import numpy as np
 import pandas as pd
 from fastapi import APIRouter, HTTPException
 from sklearn.ensemble import IsolationForest, RandomForestRegressor
-from sklearn.impute import SimpleImputer
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.model_selection import KFold, cross_val_predict
-from sklearn.neighbors import KNeighborsRegressor
-from sklearn.pipeline import make_pipeline
 
 from database.connection import ket_noi_db
 
@@ -293,11 +290,6 @@ def train_models(rooms):
 
     X, y = prepare_features(rooms)
 
-    knn = make_pipeline(
-        SimpleImputer(strategy="median"),
-        KNeighborsRegressor(n_neighbors=5),
-    )
-
     rf = RandomForestRegressor(
         n_estimators=100,
         min_samples_leaf=2,
@@ -306,7 +298,6 @@ def train_models(rooms):
     )
 
     results = {
-        "knn": evaluate_model(knn, X, y),
         "random_forest": evaluate_model(rf, X, y),
     }
 
