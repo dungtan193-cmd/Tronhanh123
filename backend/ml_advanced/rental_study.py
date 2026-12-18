@@ -92,6 +92,53 @@ def measures(actual, predicted):
     }
 
 
+def base_estimators():
+    return [
+        ("xgb", regression(XGBRegressor(n_estimators=130, max_depth=4, learning_rate=0.045, subsample=0.9,
+                                        colsample_bytree=0.9, random_state=SEED, n_jobs=1))),
+        ("lgb", regression(LGBMRegressor(n_estimators=130, max_depth=5, num_leaves=17, learning_rate=0.045,
+                                        random_state=SEED, n_jobs=1, verbosity=-1))),
+        ("cat", regression(CatBoostRegressor(iterations=130, depth=5, learning_rate=0.045, random_seed=SEED,
+                                             thread_count=1, verbose=False, allow_writing_files=False))),
+    ]
+
+
+def stacking_model(cv):
+    return StackingRegressor(
+        estimators=base_estimators(), final_estimator=RidgeCV(alphas=[0.01, 0.1, 1, 10]), cv=cv, n_jobs=1,
+    )
+
+
+def grouped_cv_metrics(train, x_train, n_splits=5):
+    """Evaluate the base learners and their stack on held-out geographic groups."""
+    folds, _ = geo_folds(train, n_splits)
+    rows = []
+    model_names = (("xgb", "XGBoost"), ("lgb", "LightGBM"), ("cat", "CatBoost"))
+    for fold_number, (fit_indices, valid_indices) in enumerate(folds, start=1):
+        fold_train = train.iloc[fit_indices].reset_index(drop=True)
+        fold_valid = train.iloc[valid_indices].reset_index(drop=True)
+        x_fit = x_train.iloc[fit_indices].reset_index(drop=True)
+        x_valid = x_train.iloc[valid_indices].reset_index(drop=True)
+        inner_folds, _ = geo_folds(fold_train, n_splits)
+        model = stacking_model(inner_folds)
+        model.fit(x_fit, np.log(fold_train.unit_price))
+        predictions = {
+            label: np.exp(model.named_estimators_[name].predict(x_valid))
+            for name, label in model_names
+        }
+        predictions["Stacking"] = np.exp(model.predict(x_valid))
+        actual = fold_valid.unit_price.to_numpy()
+        for city in ("all", *CITIES):
+            mask = np.ones(len(fold_valid), dtype=bool) if city == "all" else fold_valid.city.eq(city).to_numpy()
+            for model_name, values in predictions.items():
+                rows.append({
+                    "fold": fold_number, "city": city, "model": model_name, "n": int(mask.sum()),
+                    **measures(actual[mask], values[mask]),
+                })
+        print(f"Completed geographic CV fold {fold_number}/{n_splits}", flush=True)
+    return rows
+
+
 def ols(train, test):
     columns = ["center_km", "university_km", "area_m2", "year"]
 
@@ -448,15 +495,8 @@ def run(directory=DATA):
     _, diagnostics = ols(train, test)
     predictions = {}
     cv, _ = geo_folds(train, 5)
-    base = [
-        ("xgb", regression(XGBRegressor(n_estimators=130, max_depth=4, learning_rate=0.045, subsample=0.9,
-                                        colsample_bytree=0.9, random_state=SEED, n_jobs=1))),
-        ("lgb", regression(LGBMRegressor(n_estimators=130, max_depth=5, num_leaves=17, learning_rate=0.045,
-                                        random_state=SEED, n_jobs=1, verbosity=-1))),
-        ("cat", regression(CatBoostRegressor(iterations=130, depth=5, learning_rate=0.045, random_seed=SEED,
-                                             thread_count=1, verbose=False, allow_writing_files=False))),
-    ]
-    stack = StackingRegressor(estimators=base, final_estimator=RidgeCV(alphas=[0.01, 0.1, 1, 10]), cv=cv, n_jobs=1)
+    cv_metrics = grouped_cv_metrics(train, x_train)
+    stack = stacking_model(cv)
     stack.fit(x_train, y)
     for name, label in (("xgb", "XGBoost"), ("lgb", "LightGBM"), ("cat", "CatBoost")):
         predictions[label] = np.exp(stack.named_estimators_[name].predict(x_test))
@@ -481,7 +521,8 @@ def run(directory=DATA):
         "train_pool": len(train_pool), "train": len(train), "removed_anomalies": removed_anomalies, "test": len(test),
         "anomaly_filter": {"method": "Isolation Forest", "pool_samples": len(train_pool),
                            "removed": removed_anomalies, "used_for_training": len(train)},
-        "cv_folds": len(cv), "metrics": metrics, "spatial_comparison": spatial_comparison,
+        "cv_folds": len(cv), "cv_metrics": cv_metrics, "metrics": metrics,
+        "spatial_comparison": spatial_comparison,
         "gwr": gwr_summary, "shap_summary": shap_summary, "ols": diagnostics, "statistics": analyses,
         "params": {"ridge_alpha": float(stack.final_estimator_.alpha_)},
         "error": error_groups(test, actual, stacked), "anomalies": anomalies,

@@ -708,6 +708,21 @@ function Models({ city, districts, results, kinds, defaultDistrict }) {
   const display = chart === 'actual' ? 'actual' : 'residual'
   const stacking = results?.all_metrics.find(row => row.model === 'Stacking')
   const modelMetrics = results?.metrics.filter(row => REQUIRED_PRICE_MODELS.has(row.model)) || []
+  const cvMetrics = results?.cv_metrics || []
+  const cvSummaryRows = [...REQUIRED_PRICE_MODELS].filter(model => cvMetrics.some(row => row.model === model)).map(model => {
+    const rows = cvMetrics.filter(row => row.model === model)
+    const summary = key => {
+      const values = rows.map(row => row[key]).filter(Number.isFinite)
+      if (!values.length) return '—'
+      const average = values.reduce((sum, value) => sum + value, 0) / values.length
+      const deviation = Math.sqrt(values.reduce((sum, value) => sum + (value - average) ** 2, 0) / values.length)
+      return `${fmt(average)} ± ${fmt(deviation)}`
+    }
+    return [MODEL_NAMES[model] || model, summary('mae'), summary('rmse'), summary('r2')]
+  })
+  const cvDetailRows = [...cvMetrics]
+    .sort((a, b) => a.fold - b.fold || [...REQUIRED_PRICE_MODELS].indexOf(a.model) - [...REQUIRED_PRICE_MODELS].indexOf(b.model))
+    .map(row => [row.fold, MODEL_NAMES[row.model] || row.model, fmt(row.n), fmt(row.mae), fmt(row.rmse), fmt(row.r2)])
   const spatialMetrics = results?.spatial_comparison?.metrics.filter(row => REQUIRED_PRICE_MODELS.has(row.model) || row.model === 'GWR') || []
   const predictionValues = (results?.predictions || []).flatMap(row => [row.actual, row.prediction]).filter(Number.isFinite)
   const predictionMin = predictionValues.length ? Math.min(...predictionValues) : 0
@@ -719,7 +734,16 @@ function Models({ city, districts, results, kinds, defaultDistrict }) {
         <Table headers={['Mô hình', 'MAE · sai số TB', 'RMSE · nhạy với sai số lớn', 'R² · mức giải thích']} rows={modelMetrics.map(r => [MODEL_NAMES[r.model] || r.model, fmt(r.mae), fmt(r.rmse), fmt(r.r2)])} />
         <p className="rs-note">MAE và RMSE có đơn vị {UNIT}; hai số này càng thấp càng tốt. R² gần 1 là giải thích biến động tốt; R² gần 0 tương đương đoán theo trung bình, còn số âm kém hơn mốc đó.</p>
         <p className="rs-note">Trên toàn bộ 1.000 tin kiểm thử, mô hình kết hợp có MAE {fmt(stacking?.mae)} {UNIT}. Với phòng 35 m², mức lệch tuyệt đối trung bình tương đương khoảng {fmt((stacking?.mae || 0) * 35)} nghìn đồng/tháng.</p>
-        <p className="rs-note">Chọn tham số và huấn luyện mô hình kết hợp bằng kiểm định chéo 5 phần theo nhóm vị trí. Bộ 1.000 tin kiểm thử được giữ riêng để đánh giá cuối cùng.</p>
+        <p className="rs-note">Stacking dùng 5 phần theo nhóm vị trí để tạo dữ liệu huấn luyện cho bước kết hợp các mô hình. Bộ 1.000 tin kiểm thử được giữ riêng để đánh giá cuối cùng.</p>
+      </Panel>
+      <Panel title="Kiểm định chéo 5 phần theo vị trí" note={`Mỗi lượt giữ lại một phần các khu vực để kiểm tra. Bảng tổng hợp là trung bình ± độ lệch chuẩn qua ${fmt(results.cv_folds)} lượt tại ${city.label}.`} wide>
+        <Table headers={['Mô hình', `MAE · ${UNIT}`, `RMSE · ${UNIT}`, 'R²']} rows={cvSummaryRows} />
+        <p className="rs-note">MAE và RMSE càng thấp thì sai số càng nhỏ; R² càng cao thì mô hình giải thích biến động giá càng tốt. “±” cho biết kết quả dao động thế nào giữa các lượt.</p>
+        <details className="rs-method">
+          <summary>Xem điểm số từng lượt kiểm định</summary>
+          <Table headers={['Lượt', 'Mô hình', 'Số tin kiểm tra', `MAE · ${UNIT}`, `RMSE · ${UNIT}`, 'R²']} rows={cvDetailRows} />
+        </details>
+        <p className="rs-note">Các tin cùng khu vực được giữ chung một lượt để hạn chế việc mô hình vừa học vừa kiểm tra trên những địa điểm gần như trùng nhau. Đây là kết quả kiểm định trong tập huấn luyện; bảng phía trên vẫn là đánh giá cuối cùng trên 1.000 tin chưa dùng để huấn luyện.</p>
       </Panel>
       {results.spatial_comparison && <Panel title="Đối chiếu với hồi quy có trọng số địa lý (GWR)" note={`So sánh công bằng trên cùng ${fmt(results.spatial_comparison.n)} tin kiểm thử có vị trí đến cấp đường hoặc phường/xã. GWR dùng ${fmt(results.gwr?.bandwidth_neighbors)} vị trí lân cận, chọn bằng kiểm định chéo ${fmt(results.gwr?.cv_folds)} phần.`}>
         <Table headers={['Mô hình', 'Số tin so sánh', 'MAE', 'RMSE', 'R²']} rows={spatialMetrics.map(row => [MODEL_NAMES[row.model] || row.model, fmt(row.n), fmt(row.mae), fmt(row.rmse), fmt(row.r2)])} />

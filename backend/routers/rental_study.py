@@ -173,6 +173,7 @@ def city_results(city: str):
     return {
         **result["statistics"][city], "metrics": result["metrics"][city], "all_metrics": result["metrics"]["all"],
         "train": result["train"], "test": result["test"], "params": result["params"], "cv_folds": result["cv_folds"],
+        "cv_metrics": [row for row in result.get("cv_metrics", []) if row["city"] == city],
         "spatial_comparison": result.get("spatial_comparison", {}).get(city), "gwr": result.get("gwr"),
         "shap_summary": result.get("shap_summary", {}).get(city),
         "anomaly_filter": result.get("anomaly_filter"),
