@@ -452,7 +452,7 @@ function FilteredMapViewport({ city, active, points, cells, fallbackPoints, isPr
       const coordinates = visiblePoints.length ? visiblePoints : fallbackPoints.map(point => [point.latitude, point.longitude])
       if (!coordinates.length) return
       const bounds = L.latLngBounds(coordinates)
-      if (bounds.isValid()) map.flyToBounds(bounds, { padding: [28, 28], maxZoom: 13, animate: true, duration: .65 })
+      if (bounds.isValid()) map.flyToBounds(bounds, { padding: [18, 18], maxZoom: 15.5, animate: true, duration: .65 })
     }, 300)
     return () => window.clearTimeout(timer)
   }, [map, city.center, active, points, cells, fallbackPoints, isPricePerArea])
