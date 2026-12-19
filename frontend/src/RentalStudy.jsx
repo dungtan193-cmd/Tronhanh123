@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import L from 'leaflet'
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, Treemap, XAxis, YAxis } from 'recharts'
 import { CircleMarker, MapContainer, Popup, Rectangle, TileLayer, useMap } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -435,11 +436,36 @@ function AttributePoints({ points, feature, scale }) {
   })
 }
 
-function AttributeMap({ city, feature, points, cells, scale }) {
+function FilteredMapViewport({ city, active, points, cells, fallbackPoints, isPricePerArea }) {
+  const map = useMap()
+  const hadFilters = useRef(false)
+  useEffect(() => {
+    const wasFiltered = hadFilters.current
+    hadFilters.current = active
+    if (!active) {
+      if (wasFiltered) map.flyTo(city.center, 10, { animate: true, duration: .65 })
+      return undefined
+    }
+
+    const timer = window.setTimeout(() => {
+      const visiblePoints = isPricePerArea ? cells.flatMap(cell => cell.bounds) : points.map(point => [point.latitude, point.longitude])
+      const coordinates = visiblePoints.length ? visiblePoints : fallbackPoints.map(point => [point.latitude, point.longitude])
+      if (!coordinates.length) return
+      const bounds = L.latLngBounds(coordinates)
+      if (bounds.isValid()) map.flyToBounds(bounds, { padding: [28, 28], maxZoom: 13, animate: true, duration: .65 })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [map, city.center, active, points, cells, fallbackPoints, isPricePerArea])
+  return null
+}
+
+function AttributeMap({ city, feature, points, cells, fallbackPoints, scale, filtersActive }) {
   const isPricePerArea = feature === 'unit_price'
   return <MapContainer key={city.id} center={city.center} zoom={10} zoomSnap={0.5} zoomDelta={0.5}
     zoomAnimation markerZoomAnimation className="rs-map" scrollWheelZoom={false}>
     <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a>" />
+    <FilteredMapViewport city={city} active={filtersActive} points={points} cells={cells}
+      fallbackPoints={fallbackPoints} isPricePerArea={isPricePerArea} />
     <CircleMarker center={city.center} radius={7} pathOptions={{ color: '#fff', fillColor: MAP_CENTER, fillOpacity: 1, weight: 2 }}>
       <Popup>{city.landmark} · mốc trung tâm</Popup>
     </CircleMarker>
@@ -450,7 +476,7 @@ function AttributeMap({ city, feature, points, cells, scale }) {
   </MapContainer>
 }
 
-function AttributeDistribution({ feature, rows, cells }) {
+function AttributeDistribution({ feature, rows, cells, filtersActive }) {
   const isPricePerArea = feature === 'unit_price'
   const source = isPricePerArea ? cells.map(cell => cell.median) : rows.map(row => row[feature]).filter(Number.isFinite)
   const bins = feature === 'kind'
@@ -483,7 +509,7 @@ function AttributeDistribution({ feature, rows, cells }) {
       ? chartRows.map(row => ({ color: KIND_COLORS[row.kind] || GREEN, label: row.label }))
       : [{ color: GREEN, label: isPricePerArea ? 'Số ô bản đồ theo khoảng đơn giá' : 'Số tin theo khoảng giá trị' }]} />
     <p className="rs-note">{isPricePerArea
-      ? 'Mỗi cột là số ô bản đồ trong một khoảng đơn giá. Chỉ dùng ô có ít nhất 10 tin đã định vị tới đường hoặc phường.'
+      ? `Mỗi cột là số ô bản đồ trong một khoảng đơn giá. ${filtersActive ? 'Khi lọc, ô có thể chỉ gồm 1 tin phù hợp.' : 'Không lọc, mỗi ô cần ít nhất 10 tin đã định vị tới đường hoặc phường.'}`
       : feature === 'kind' ? 'Mỗi cột là số tin thuộc một loại hình, tính trên các tin đã định vị tới đường hoặc phường.'
         : 'Mỗi cột là số tin thuộc một khoảng giá trị, tính trên các tin đã định vị tới đường hoặc phường.'}</p>
   </>
@@ -549,6 +575,7 @@ function AttributeExplorer({ city, rows }) {
     setMaxFilter('')
   }
   const points = useMemo(() => aggregateMapPoints(featureRows), [featureRows])
+  const fallbackPoints = useMemo(() => aggregateMapPoints(districtRows), [districtRows])
   const cells = useMemo(() => feature === 'unit_price' ? gridCells(featureRows, filtersActive ? 1 : 10) : [], [featureRows, feature, filtersActive])
   const values = feature === 'unit_price' ? cells.map(cell => cell.median)
     : feature === 'kind' ? [] : featureRows.map(row => row[feature]).filter(Number.isFinite)
@@ -600,7 +627,8 @@ function AttributeExplorer({ city, rows }) {
     <div className="rs-map-analysis-grid">
       <section className="rs-map-analysis-side">
         <h3>{MAP_METRICS[feature].label} trên bản đồ</h3>
-        <AttributeMap city={city} feature={feature} points={points} cells={cells} scale={scale} />
+        <AttributeMap city={city} feature={feature} points={points} cells={cells} fallbackPoints={fallbackPoints}
+          scale={scale} filtersActive={filtersActive} />
         <LegendKey items={[...legend, { color: MAP_CENTER, label: city.landmark + ' · mốc trung tâm', shape: 'dot' }]} />
         <p className="rs-note">{feature === 'unit_price'
           ? `Ô màu là đơn giá trung vị. Có ${fmt(cells.length)} ô${filtersActive ? ', mỗi ô có ít nhất 1 tin sau lọc.' : ', mỗi ô cần ít nhất 10 tin.'}`
@@ -616,7 +644,7 @@ function AttributeExplorer({ city, rows }) {
           : feature === 'unit_price'
             ? 'Trục ngang là số ô bản đồ. Mỗi thanh biểu thị một khoảng đơn giá.'
             : `Trục ngang là số tin. Khoảng giá trị được chia theo phân vị của mẫu đang xem (${MAP_METRICS[feature].unit}).`}</p>
-        <AttributeDistribution feature={feature} rows={featureRows} cells={cells} />
+        <AttributeDistribution feature={feature} rows={featureRows} cells={cells} filtersActive={filtersActive} />
       </section>
     </div>
   </Panel>
