@@ -313,7 +313,7 @@ function Market({ rows, kinds, results }) {
   </div>
 }
 
-function gridCells(rows) {
+function gridCells(rows, minimumListings = 10) {
   const grid = 0.015
   const cells = new Map()
   for (const r of rows) {
@@ -324,7 +324,7 @@ function gridCells(rows) {
     if (!cells.has(k)) cells.set(k, { k, bounds: [[y * grid, x * grid], [(y + 1) * grid, (x + 1) * grid]], prices: [] })
     cells.get(k).prices.push(r.unit_price)
   }
-  return [...cells.values()].filter(cell => cell.prices.length >= 10).map(cell => ({ ...cell, median: median(cell.prices) }))
+  return [...cells.values()].filter(cell => cell.prices.length >= minimumListings).map(cell => ({ ...cell, median: median(cell.prices) }))
 }
 
 function spatialPoints(rows, members) {
@@ -515,14 +515,41 @@ function ClusterMap({ city, rows, clusters }) {
 
 function AttributeExplorer({ city, rows }) {
   const [feature, setFeature] = useState('area_m2')
+  const [districtFilter, setDistrictFilter] = useState('')
+  const [kindFilter, setKindFilter] = useState('')
+  const [minFilter, setMinFilter] = useState('')
+  const [maxFilter, setMaxFilter] = useState('')
   const mapRows = useMemo(() => rows.filter(row =>
     ['street', 'ward'].includes(row.geocode_level) && Number.isFinite(row.latitude) && Number.isFinite(row.longitude),
   ), [rows])
-  const featureRows = useMemo(() => mapRows.filter(row =>
-    feature === 'kind' || Number.isFinite(row[feature]),
-  ), [mapRows, feature])
+  const districts = useMemo(() => [...new Set(mapRows.map(row => row.district).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'vi')), [mapRows])
+  const activeDistrictFilter = districts.includes(districtFilter) ? districtFilter : ''
+  const districtRows = useMemo(() => mapRows.filter(row => !activeDistrictFilter || row.district === activeDistrictFilter), [mapRows, activeDistrictFilter])
+  const kinds = useMemo(() => groupBy(districtRows, 'kind').map(([kind]) => kind).filter(Boolean), [districtRows])
+  const activeKindFilter = kinds.includes(kindFilter) ? kindFilter : ''
+  const minValue = minFilter === '' ? null : Number(minFilter)
+  const maxValue = maxFilter === '' ? null : Number(maxFilter)
+  const featureRows = useMemo(() => districtRows.filter(row => {
+    if (feature === 'kind') return !activeKindFilter || row.kind === activeKindFilter
+    const value = row[feature]
+    return Number.isFinite(value) && (minValue === null || value >= minValue) && (maxValue === null || value <= maxValue)
+  }), [districtRows, feature, activeKindFilter, minValue, maxValue])
+  const filtersActive = Boolean(activeDistrictFilter || activeKindFilter || minFilter !== '' || maxFilter !== '')
+  const resetFilters = () => {
+    setDistrictFilter('')
+    setKindFilter('')
+    setMinFilter('')
+    setMaxFilter('')
+  }
+  const changeFeature = id => {
+    setFeature(id)
+    setKindFilter('')
+    setMinFilter('')
+    setMaxFilter('')
+  }
   const points = useMemo(() => aggregateMapPoints(featureRows), [featureRows])
-  const cells = useMemo(() => feature === 'unit_price' ? gridCells(featureRows) : [], [featureRows, feature])
+  const cells = useMemo(() => feature === 'unit_price' ? gridCells(featureRows, filtersActive ? 1 : 10) : [], [featureRows, feature, filtersActive])
   const values = feature === 'unit_price' ? cells.map(cell => cell.median)
     : feature === 'kind' ? [] : featureRows.map(row => row[feature]).filter(Number.isFinite)
   const scale = feature === 'kind' ? null : scaleFor(values, feature)
@@ -539,16 +566,44 @@ function AttributeExplorer({ city, rows }) {
     wide>
     <div className="rs-tabs" aria-label="Chọn nội dung bản đồ">
       {Object.entries(MAP_METRICS).map(([id, metric]) =>
-        <button key={id} type="button" aria-pressed={feature === id} onClick={() => setFeature(id)}>{metric.label}</button>,
+        <button key={id} type="button" aria-pressed={feature === id} onClick={() => changeFeature(id)}>{metric.label}</button>,
       )}
     </div>
+    <div className="rs-map-filters" aria-label="Lọc dữ liệu bản đồ">
+      <label>Quận/huyện
+        <select value={activeDistrictFilter} onChange={event => setDistrictFilter(event.target.value)}>
+          <option value="">Tất cả quận/huyện</option>
+          {districts.map(district => <option key={district} value={district}>{district}</option>)}
+        </select>
+      </label>
+      {feature === 'kind' ? <label>Loại hình
+        <select value={activeKindFilter} onChange={event => setKindFilter(event.target.value)}>
+          <option value="">Tất cả loại hình</option>
+          {kinds.map(kind => <option key={kind} value={kind}>{KIND_LABELS[kind] || kind}</option>)}
+        </select>
+      </label> : <div className="rs-map-range">
+        <label>Từ ({MAP_METRICS[feature].unit})
+          <input type="number" min="0" step={feature === 'price_vnd' ? '100000' : 'any'} value={minFilter}
+            placeholder="Không giới hạn" onChange={event => setMinFilter(event.target.value)} />
+        </label>
+        <label>Đến ({MAP_METRICS[feature].unit})
+          <input type="number" min="0" step={feature === 'price_vnd' ? '100000' : 'any'} value={maxFilter}
+            placeholder="Không giới hạn" onChange={event => setMaxFilter(event.target.value)} />
+        </label>
+      </div>}
+      <button type="button" className="rs-map-filter-reset" onClick={resetFilters} disabled={!filtersActive}>Bỏ lọc</button>
+      {feature !== 'kind' && <p className="rs-map-filter-hint">Nhập cùng một giá trị ở hai ô để lọc đúng giá trị đó, ví dụ 20 m².</p>}
+    </div>
+    <p className="rs-note rs-map-result-count">{feature === 'unit_price'
+      ? `Đang hiển thị ${fmt(cells.length)} ô bản đồ từ ${fmt(featureRows.length)} tin phù hợp.`
+      : `Đang hiển thị ${fmt(points.length)} vị trí từ ${fmt(featureRows.length)} tin phù hợp.`}</p>
     <div className="rs-map-analysis-grid">
       <section className="rs-map-analysis-side">
         <h3>{MAP_METRICS[feature].label} trên bản đồ</h3>
         <AttributeMap city={city} feature={feature} points={points} cells={cells} scale={scale} />
         <LegendKey items={[...legend, { color: MAP_CENTER, label: city.landmark + ' · mốc trung tâm', shape: 'dot' }]} />
         <p className="rs-note">{feature === 'unit_price'
-          ? `Ô màu là đơn giá trung vị. Có ${fmt(cells.length)} ô, mỗi ô cần ít nhất 10 tin.`
+          ? `Ô màu là đơn giá trung vị. Có ${fmt(cells.length)} ô${filtersActive ? ', mỗi ô có ít nhất 1 tin sau lọc.' : ', mỗi ô cần ít nhất 10 tin.'}`
           : feature === 'kind' ? `Màu chấm thể hiện loại hình phổ biến nhất, kích thước chấm tăng theo số tin gộp tại điểm. Đang hiển thị ${fmt(points.length)} vị trí từ ${fmt(mappedCount)} tin.`
             : `Màu chấm thể hiện ${MAP_METRICS[feature].label.toLowerCase()}, kích thước chấm tăng theo số tin gộp tại điểm. Đang hiển thị ${fmt(points.length)} vị trí từ ${fmt(mappedCount)} tin.`}</p>
         {feature !== 'unit_price' && <p className="rs-note">Mỗi chấm là một vị trí đại diện. Khi phóng to, các chấm sẽ tách rõ hơn và tăng nhẹ kích thước; bấm vào chấm để xem thông tin phòng.</p>}
@@ -587,7 +642,7 @@ function Relation({ rows, feature }) {
 function GIS({ city, rows, results, campuses }) {
   const cluster = results?.clusters
   return <div className="rs-grid">
-    <AttributeExplorer city={city} rows={rows} />
+    <AttributeExplorer key={city.id} city={city} rows={rows} />
     {['university_km', 'center_km'].map(feature => <Panel key={feature} title={label(feature)} note={'Trục ngang là km, trục dọc là ' + UNIT + '. Đường xanh là xu hướng trong mẫu hiển thị.'}>
       <Relation rows={rows} feature={feature} />
     </Panel>)}
