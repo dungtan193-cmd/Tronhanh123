@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, Treemap, XAxis, YAxis } from 'recharts'
-import { CircleMarker, MapContainer, Popup, Rectangle, TileLayer } from 'react-leaflet'
+import { CircleMarker, MapContainer, Popup, Rectangle, TileLayer, useMap } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import './HousingDashboard.css'
 
@@ -410,9 +410,35 @@ function mapValue(row, feature) {
   return feature === 'kind' ? row.kind : row[feature]
 }
 
+function AttributePoints({ points, feature, scale }) {
+  const map = useMap()
+  const [zoom, setZoom] = useState(() => map.getZoom())
+  useEffect(() => {
+    const updateZoom = () => setZoom(map.getZoom())
+    map.on('zoomend', updateZoom)
+    return () => map.off('zoomend', updateZoom)
+  }, [map])
+
+  const zoomScale = 1 + Math.min(.48, Math.max(0, zoom - 10) * .08)
+  return points.map(point => {
+    const value = mapValue(point, feature)
+    const color = feature === 'kind' ? KIND_COLORS[point.kind] || KIND_COLORS.other : scale.color(value)
+    const radius = Math.min(5, 3 + Math.sqrt(point.count) * .25) * zoomScale
+    return <CircleMarker key={point.key} center={[point.latitude, point.longitude]} radius={radius}
+      pathOptions={{ color: '#fff', fillColor: color, fillOpacity: .9, weight: 1.25, className: 'rs-map-data-point' }}>
+      <Popup>
+        <strong>{[point.street, point.ward, point.district].filter(Boolean).join(', ')}</strong><br />
+        {fmt(point.count)} tin tại điểm đại diện<br />
+        {MAP_METRICS[feature].label}: {MAP_METRICS[feature].format(value)}
+      </Popup>
+    </CircleMarker>
+  })
+}
+
 function AttributeMap({ city, feature, points, cells, scale }) {
   const isPricePerArea = feature === 'unit_price'
-  return <MapContainer key={city.id} center={city.center} zoom={10} className="rs-map" scrollWheelZoom={false}>
+  return <MapContainer key={city.id} center={city.center} zoom={10} zoomSnap={0.5} zoomDelta={0.5}
+    zoomAnimation markerZoomAnimation className="rs-map" scrollWheelZoom={false}>
     <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a>" />
     <CircleMarker center={city.center} radius={7} pathOptions={{ color: '#fff', fillColor: MAP_CENTER, fillOpacity: 1, weight: 2 }}>
       <Popup>{city.landmark} · mốc trung tâm</Popup>
@@ -420,19 +446,7 @@ function AttributeMap({ city, feature, points, cells, scale }) {
     {isPricePerArea ? cells.map(cell => <Rectangle key={cell.k} bounds={cell.bounds}
       pathOptions={{ color: '#fff', fillColor: scale.color(cell.median), fillOpacity: .78, weight: 1.5 }}>
       <Popup>{fmt(cell.prices.length)} tin · Đơn giá trung vị {fmt(cell.median)} {UNIT}</Popup>
-    </Rectangle>) : points.map(point => {
-      const value = mapValue(point, feature)
-      const color = feature === 'kind' ? KIND_COLORS[point.kind] || KIND_COLORS.other : scale.color(value)
-      return <CircleMarker key={point.key} center={[point.latitude, point.longitude]}
-        radius={Math.min(9, 4 + Math.sqrt(point.count) / 2)}
-        pathOptions={{ color: '#fff', fillColor: color, fillOpacity: .9, weight: 1.5 }}>
-        <Popup>
-          <strong>{[point.street, point.ward, point.district].filter(Boolean).join(', ')}</strong><br />
-          {fmt(point.count)} tin tại điểm đại diện<br />
-          {MAP_METRICS[feature].label}: {MAP_METRICS[feature].format(value)}
-        </Popup>
-      </CircleMarker>
-    })}
+    </Rectangle>) : <AttributePoints points={points} feature={feature} scale={scale} />}
   </MapContainer>
 }
 
@@ -537,6 +551,7 @@ function AttributeExplorer({ city, rows }) {
           ? `Ô màu là đơn giá trung vị. Có ${fmt(cells.length)} ô, mỗi ô cần ít nhất 10 tin.`
           : feature === 'kind' ? `Màu chấm thể hiện loại hình phổ biến nhất, kích thước chấm tăng theo số tin gộp tại điểm. Đang hiển thị ${fmt(points.length)} vị trí từ ${fmt(mappedCount)} tin.`
             : `Màu chấm thể hiện ${MAP_METRICS[feature].label.toLowerCase()}, kích thước chấm tăng theo số tin gộp tại điểm. Đang hiển thị ${fmt(points.length)} vị trí từ ${fmt(mappedCount)} tin.`}</p>
+        {feature !== 'unit_price' && <p className="rs-note">Mỗi chấm là một vị trí đại diện. Khi phóng to, các chấm sẽ tách rõ hơn và tăng nhẹ kích thước; bấm vào chấm để xem thông tin phòng.</p>}
         <p className="rs-note">Tọa độ là điểm đại diện của đường hoặc phường/xã, không phải địa chỉ căn nhà đã xác minh.</p>
       </section>
       <section className="rs-map-analysis-side">

@@ -88,6 +88,8 @@
 .rs-lift { display: block; min-width: 46px; }
 .rs-lift i { display: block; height: 4px; background: #237c58; margin-bottom: 2px; }
 .rs-map { height: clamp(280px, 50vh, 490px); width: 100%; border-radius: 9px; z-index: 0; }
+.rs-map .rs-map-data-point { transition: r .18s ease, stroke-width .18s ease, fill-opacity .18s ease; }
+.rs-map .rs-map-data-point:hover { stroke-width: 2.5px; fill-opacity: 1; filter: drop-shadow(0 1px 3px #17273d88); }
 .rs-map-analysis-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(290px, .8fr); gap: 18px; align-items: start; }
 .rs-map-analysis-side { min-width: 0; }
 .rs-map-analysis-side h3 { margin: 10px 0 7px; font-size: 1rem; line-height: 1.35; }
