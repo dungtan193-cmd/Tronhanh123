@@ -88,6 +88,14 @@
 .rs-lift { display: block; min-width: 46px; }
 .rs-lift i { display: block; height: 4px; background: #237c58; margin-bottom: 2px; }
 .rs-map { height: clamp(280px, 50vh, 490px); width: 100%; border-radius: 9px; z-index: 0; }
+.rs-map .rs-map-data-point { transition: r .18s ease, stroke-width .18s ease, fill-opacity .18s ease; }
+.rs-map .rs-map-data-point:hover { stroke-width: 2.5px; fill-opacity: 1; filter: drop-shadow(0 1px 3px #17273d88); }
+.rs-map-filters { display: grid; grid-template-columns: minmax(160px, .8fr) minmax(280px, 1.5fr) auto; gap: 10px; align-items: end; margin: 14px 0 4px; padding: 12px; border: 1px solid var(--rs-line); border-radius: 10px; background: #f7faff; }
+.rs-map-filters > label, .rs-map-range label { display: grid; gap: 5px; font-size: .875rem; font-weight: 650; }
+.rs-map-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.rs-map-filter-reset { white-space: nowrap; }
+.rs-map-filter-hint { grid-column: 2; margin: -5px 0 0; color: var(--rs-muted); font-size: .78rem; }
+.rs-map-result-count { margin: 5px 0 10px; }
 .rs-map-analysis-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(290px, .8fr); gap: 18px; align-items: start; }
 .rs-map-analysis-side { min-width: 0; }
 .rs-map-analysis-side h3 { margin: 10px 0 7px; font-size: 1rem; line-height: 1.35; }
@@ -104,10 +112,15 @@
 @media (max-width: 790px) {
   .rs-grid { grid-template-columns: 1fr; }
   .rs-predict { grid-template-columns: 1fr 1fr; }
+  .rs-map-filters { grid-template-columns: minmax(130px, .8fr) minmax(200px, 1.2fr); }
+  .rs-map-filter-reset { grid-column: 2; justify-self: end; }
 }
 @media (max-width: 500px) {
   .rental-study { padding-inline: 12px; }
   .rs-filters { grid-template-columns: 1fr; }
+  .rs-map-filters { grid-template-columns: 1fr; }
+  .rs-map-filter-hint { grid-column: 1; margin-top: -5px; }
+  .rs-map-filter-reset { grid-column: 1; justify-self: stretch; }
   .rs-stats { grid-template-columns: 1fr; gap: 5px; }
   .rs-stats > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 5px; }
   .rs-predict { grid-template-columns: 1fr; }
