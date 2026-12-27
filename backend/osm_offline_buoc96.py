@@ -3,7 +3,7 @@ import osmium
 import json
 import subprocess
 
-ROOT = Path(r"D:\baicuoiki")
+ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data" / "osm"
 PBF = DATA / "vietnam-latest.osm.pbf"
 

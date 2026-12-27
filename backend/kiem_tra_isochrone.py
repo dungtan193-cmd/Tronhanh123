@@ -8,7 +8,7 @@ import networkx as nx
 from scipy.spatial import cKDTree
 from pyproj import Transformer
 
-ROOT = Path(r"D:\baicuoiki")
+ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data" / "osm"
 
 GRAPH_FILE = DATA / "hanoi_walk_network.pkl"

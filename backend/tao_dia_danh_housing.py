@@ -5,7 +5,7 @@ import unicodedata
 import re
 from psycopg2.extras import execute_values
 
-ROOT = Path(r"D:\baicuoiki")
+ROOT = Path(__file__).resolve().parents[1]
 
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend"))
