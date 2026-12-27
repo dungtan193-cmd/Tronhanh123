@@ -4,7 +4,7 @@ import pandas as pd
 import numpy as np
 import shutil
 
-ROOT = Path(r"D:\baicuoiki\data\housing")
+ROOT = Path(__file__).resolve().parents[1] / "data" / "housing"
 SEED = 42
 rng = np.random.default_rng(SEED)
 

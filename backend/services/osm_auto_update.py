@@ -1,8 +1,7 @@
-﻿import os
-import time
+﻿import time
 import requests
-import psycopg2
 from psycopg2.extras import Json
+from database.connection import ket_noi_db
 
 OVERPASS_SERVERS = [
     "https://overpass-api.de/api/interpreter",
@@ -56,13 +55,9 @@ def update_pois_around_room(latitude, longitude, radius=1500):
 
     elements = get_osm_data(latitude, longitude, radius)
 
-    connection = psycopg2.connect(
-        host=os.getenv("DB_HOST", "localhost"),
-        port=os.getenv("DB_PORT", "5432"),
-        dbname=os.getenv("DB_NAME", "tronhanh123"),
-        user=os.getenv("DB_USER", "postgres"),
-        password=os.getenv("DB_PASSWORD", "postgres"),
-    )
+    connection = ket_noi_db()
+    if connection is None:
+        raise RuntimeError("Không thể kết nối PostgreSQL theo cấu hình .env")
 
     inserted = 0
 

@@ -5,7 +5,7 @@ import subprocess
 import json
 import time
 
-ROOT = Path(r"D:\baicuoiki")
+ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 DATA.mkdir(parents=True, exist_ok=True)
 

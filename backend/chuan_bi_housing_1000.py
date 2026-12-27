@@ -3,7 +3,7 @@ import pandas as pd
 import numpy as np
 import re
 
-ROOT = Path(r"D:\baicuoiki\data\housing")
+ROOT = Path(__file__).resolve().parents[1] / "data" / "housing"
 SOURCE = ROOT / "VN_housing_dataset.csv.zip"
 SEED = 42
 

@@ -62,25 +62,49 @@ Tronhanh123/
 
 ### Bước 1: Cài đặt thư viện Backend
 
-Mở terminal tại thư mục dự án:
+Mở terminal ở thư mục gốc vừa clone. Tạo môi trường Python cục bộ rồi cài các thư viện:
 
 ```powershell
-pip install -r requirements.txt
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
+
+Tạo cấu hình riêng cho máy đang chạy. Tệp `.env` không được đưa lên Git:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Mở `.env` và đặt `DB_PASSWORD` trùng với mật khẩu PostgreSQL của máy. Nếu dùng trợ lý AI, điền `OPENAI_API_KEY` tại đây.
 
 ### Bước 2: Khởi động cơ sở dữ liệu
 
-Đảm bảo PostgreSQL đang hoạt động và thông tin kết nối trong dự án đã được cấu hình chính xác.
-
-Nếu sử dụng container PostgreSQL đã tạo trước đó:
+Khởi động PostgreSQL/PostGIS bằng Docker Compose:
 
 ```powershell
-docker start postgres_db
+docker compose up -d database
 ```
+
+Compose chỉ tạo cơ sở dữ liệu rỗng. Để có đúng tài khoản, tin đăng và nội dung như máy gửi, người nhận cần nhận riêng bản sao lưu PostgreSQL đã loại bỏ dữ liệu nhạy cảm. Không gửi tệp sao lưu lên Git. Chép tệp sao lưu vào thư mục dự án rồi nạp vào container:
+
+```powershell
+docker compose cp .\tronhanh123.dump database:/tmp/tronhanh123.dump
+docker compose exec database pg_restore -U postgres -d tronhanh123 --clean --if-exists --no-owner --no-privileges /tmp/tronhanh123.dump
+```
+
+Người gửi có thể tạo bản sao lưu sau khi đã loại bỏ bình luận thật và thông tin riêng tư:
+
+```powershell
+docker compose exec -T database pg_dump -U postgres -Fc -d tronhanh123 -f /tmp/tronhanh123.dump
+docker compose cp database:/tmp/tronhanh123.dump .\tronhanh123.dump
+```
+
+Các tệp mạng đường bộ `.pkl` dùng cho chỉ đường và vùng tiếp cận cũng cần được gửi riêng hoặc tạo lại từ dữ liệu OSM; chúng không nằm trong Git.
 
 ### Bước 3: Chạy Backend
 
-Tại thư mục gốc `D:\baicuoiki`, mở terminal và chạy:
+Tại thư mục gốc dự án, mở terminal và chạy:
 
 ```powershell
 uvicorn backend.main:app --reload
@@ -104,7 +128,7 @@ Mở terminal thứ hai:
 
 ```powershell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 

@@ -76,3 +76,8 @@ catboost_info/
 **/*.bak*
 **/*backup*
 **/*truoc*
+# Runtime GIS networks and locally trained model artifacts
+*.pkl
+*.joblib
+*.cbm
+*.model
