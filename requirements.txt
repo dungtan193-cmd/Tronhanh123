@@ -12,6 +12,7 @@ python-multipart==0.0.34
 requests==2.34.2
 scikit-learn==1.9.1
 statsmodels==0.15.0
+mgwr==2.2.1
 starlette==1.10.0
 uvicorn==0.55.0
 
