@@ -1,9 +1,10 @@
-import json
-import subprocess
 from threading import Lock
 
 from fastapi import APIRouter, HTTPException
+from psycopg2.extras import RealDictCursor
+
 from backend.isochrone_service import create_isochrone
+from database.connection import ket_noi_db
 
 router = APIRouter(
     prefix="/api/isochrone",
@@ -29,56 +30,37 @@ def health():
 
 @router.get("/rooms/{room_id}")
 def room_isochrone(room_id: int):
-
-    sql = f"""
-        SELECT row_to_json(t)
-        FROM (
-            SELECT
-                id,
-                latitude,
-                longitude
-            FROM rooms
-            WHERE id = {room_id}
-              AND status = 'da_duyet' AND is_active = TRUE AND (dataset_batch IS NULL OR geocode_level = 'road_approximate')
-              AND latitude BETWEEN 20.55 AND 21.45
-              AND longitude BETWEEN 105.15 AND 106.10
-        ) t;
-    """
-
+    connection = None
     try:
-
-        result = subprocess.run(
-            [
-                "docker", "exec",
-                "-e", "PGCLIENTENCODING=UTF8",
-                "postgres_db",
-                "psql", "-X", "-q", "-t", "-A",
-                "-v", "ON_ERROR_STOP=1",
-                "-U", "postgres",
-                "-d", "tronhanh123",
-                "-c", sql
-            ],
-            capture_output=True,
-            timeout=20,
-            check=True
-        )
-
-        room = json.loads(
-            result.stdout.decode("utf-8").strip()
-            or "null"
-        )
-
+        connection = ket_noi_db()
+        if connection is None:
+            raise RuntimeError("Database connection could not be opened")
+        with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            cursor.execute(
+                """
+                SELECT id, latitude, longitude
+                FROM rooms
+                WHERE id = %s
+                  AND status = 'da_duyet'
+                  AND is_active = TRUE
+                  AND (dataset_batch IS NULL OR geocode_level = 'road_approximate')
+                  AND latitude BETWEEN 20.55 AND 21.45
+                  AND longitude BETWEEN 105.15 AND 106.10
+                """,
+                (room_id,),
+            )
+            room = cursor.fetchone()
     except Exception as exc:
-
         print("ISOCHRONE DB ERROR:", exc)
-
         raise HTTPException(
             status_code=503,
             detail="Database unavailable"
         )
+    finally:
+        if connection is not None:
+            connection.close()
 
     if room is None:
-
         raise HTTPException(
             status_code=404,
             detail="Room location unavailable"
@@ -100,14 +82,12 @@ def room_isochrone(room_id: int):
         }
 
     except ValueError as exc:
-
         raise HTTPException(
             status_code=422,
             detail=str(exc)
         )
 
     except Exception as exc:
-
         print("ISOCHRONE ERROR:", exc)
 
         raise HTTPException(
