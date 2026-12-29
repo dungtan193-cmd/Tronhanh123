@@ -23,6 +23,7 @@ shapely==2.2.0
 # Inference with the saved housing models
 catboost==1.2.10
 lightgbm==4.7.0
+mgwr==2.2.1
 shap==0.54.1
 xgboost==3.4.1
 
