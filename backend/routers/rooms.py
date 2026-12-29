@@ -26,6 +26,7 @@ def tao_cot_lien_he_tin_dang():
 
 def kiem_tra_toa_do(latitude: Optional[float], longitude: Optional[float]):
     """Tọa độ phải đi thành cặp và nằm trong giới hạn địa lý."""
+    # GIS-WEB: bảo đảm tọa độ được gửi đủ thành cặp và nằm trong miền vĩ độ/kinh độ hợp lệ.
     if (latitude is None) != (longitude is None):
         raise HTTPException(status_code=400, detail="Vui lòng cung cấp cả vĩ độ và kinh độ!")
     if latitude is not None and (
