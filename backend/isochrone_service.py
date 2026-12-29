@@ -12,13 +12,12 @@ from shapely.ops import unary_union, transform
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data" / "osm"
 
-GRAPH_FILE = DATA / "hanoi_walk_network.pkl"
-INDEX_FILE = DATA / "hanoi_walk_kdtree.pkl"
-
+# WGS84/UTM: đổi vị trí sang hệ tọa độ mét để snap vào mạng đường và tạo vùng đệm.
 TO_UTM = Transformer.from_crs(
     4326, 32648, always_xy=True
 )
 
+# WGS84/UTM: đổi Polygon kết quả về kinh độ/vĩ độ để trả GeoJSON cho Leaflet.
 TO_WGS84 = Transformer.from_crs(
     32648, 4326, always_xy=True
 )
@@ -31,38 +30,49 @@ BUFFER_M = 25
 # BUOC_100_SHARED_NETWORK
 from backend.routing_service import (
     load_network as shared_load_network,
-    LOCK as routing_lock
+    LOCK as routing_lock,
+    city_for_point,
 )
 
-def load_network():
-    return shared_load_network("walk")
+def load_network(city="hn"):
+    return shared_load_network("walk", city)
 
 
-def _create_isochrone(latitude, longitude):
+def _create_isochrone(latitude, longitude, city=None):
+    # Isochrone: dựng các vùng tiếp cận đi bộ 5, 10 và 15 phút từ điểm xuất phát.
+    # Chọn thành phố theo điểm xuất phát nếu API chưa nhận city riêng.
+    city = city or city_for_point(latitude, longitude)
+    # Nạp đồ thị đi bộ và KDTree node đã dựng trước cho thành phố đó.
+    graph, index = load_network(city)
 
-    graph, index = load_network()
-
+    # Chiếu điểm phòng sang UTM để KDTree đo khoảng cách theo mét.
     ox, oy = TO_UTM.transform(
         longitude, latitude
     )
 
+    # KDTree: tìm node đường gần vị trí phòng nhất để làm điểm bắt đầu đi bộ.
     snap_distance, position = index["tree"].query(
         [ox, oy]
     )
 
+    # Đổi vị trí trong mảng KDTree thành mã node thật trong đồ thị.
     origin = int(
         index["node_ids"][position]
     )
 
     snap_distance = float(snap_distance)
 
+    # Không tạo vùng nếu điểm phòng cách mạng đường quá 200 m.
     if snap_distance > 200:
         raise ValueError(
             "Room is too far from road network"
         )
 
+    # Quy đổi đoạn nối thẳng tới đường thành thời gian đi bộ ước tính.
     access_seconds = snap_distance / WALK_SPEED
 
+   #ISOCHRONE – PHÂN TÍCH VÙNG ĐI BỘ
+   #Show code 2: Tính toán vùng tiếp cận
     times = nx.single_source_dijkstra_path_length(
         graph,
         origin,
@@ -72,7 +82,7 @@ def _create_isochrone(latitude, longitude):
 
     @lru_cache(maxsize=None)
     def xy(node):
-
+        # Ghi nhớ tọa độ UTM của node vì node có thể được dùng nhiều lần khi tạo vùng.
         data = graph.nodes[node]
 
         return TO_UTM.transform(
@@ -82,16 +92,19 @@ def _create_isochrone(latitude, longitude):
 
     features = []
 
+    # Màu ổn định cho ba lớp thời gian để bản đồ và chú giải luôn khớp nhau.
     colors = {
         5: "#16a34a",
         10: "#2563eb",
         15: "#ca8a04"
     }
 
+    # Isochrone: tạo ba vùng theo giới hạn 5, 10 và 15 phút đi bộ.
     for minutes in [5, 10, 15]:
-
+        # Đổi số phút thành ngân sách giây, trừ thời gian nối từ phòng ra node đường.
         budget = minutes * 60 - access_seconds
 
+        # Tập node mà Dijkstra tới được trong ngân sách của lớp phút hiện tại.
         reachable = {
             node
             for node, seconds in times.items()
@@ -100,17 +113,23 @@ def _create_isochrone(latitude, longitude):
 
         segments = []
 
+        # Duyệt từng node tới được để dựng các đoạn đường nằm trong vùng tiếp cận.
         for node in reachable:
 
+            # Số giây còn dư sau khi đến node này, dùng để lấy một phần cạnh tiếp theo.
             remaining = budget - times[node]
 
+            # Xét các cạnh xuất phát từ node này trong đồ thị đi bộ.
             for neighbor, edge in graph[node].items():
 
+                # Trọng số thời gian của cạnh, đã được gán khi dựng mạng đường.
                 duration = edge["travel_time_s"]
 
+                # Bỏ cạnh lỗi hoặc node đã dùng hết ngân sách thời gian.
                 if duration <= 0 or remaining <= 0:
                     continue
 
+                # Tỷ lệ cạnh có thể đi thêm: tối đa 100% chiều dài cạnh.
                 fraction = min(
                     1.0,
                     remaining / duration
@@ -119,9 +138,11 @@ def _create_isochrone(latitude, longitude):
                 x1, y1 = xy(node)
                 x2, y2 = xy(neighbor)
 
+                # Nội suy điểm cuối trên cạnh theo phần thời gian còn lại.
                 end_x = x1 + (x2 - x1) * fraction
                 end_y = y1 + (y2 - y1) * fraction
 
+                # Lưu đoạn đường tới được để sau đó gộp thành vùng Polygon.
                 segments.append(
                     LineString([
                         (x1, y1),
@@ -129,10 +150,14 @@ def _create_isochrone(latitude, longitude):
                     ])
                 )
 
+        #ISOCHRONE – PHÂN TÍCH VÙNG ĐI BỘ
+        # Hình dạng theo mạng đường và thời gian, không phải vòng tròn bán kính cố định.
         if segments:
 
+            # Hợp nhất các đoạn đường rời rạc thành một hình học mạng duy nhất.
             network = unary_union(segments)
 
+            # Đệm 25 m hai bên đường để vùng tiếp cận nhìn rõ trên bản đồ.
             polygon = network.buffer(BUFFER_M)
 
         elif reachable:
@@ -144,18 +169,22 @@ def _create_isochrone(latitude, longitude):
         else:
             continue
 
+        # Tính diện tích trên hệ UTM, nơi đơn vị tọa độ là mét.
         area_m2 = polygon.area
 
+        # Chuyển Polygon về WGS84 để GeoJSON/Leaflet có thể vẽ đúng vị trí.
         polygon_wgs84 = transform(
             TO_WGS84.transform,
             polygon
         )
 
+        # Đóng gói Polygon và thông tin mốc phút thành một GeoJSON Feature.
         features.append({
             "type": "Feature",
             "properties": {
                 "minutes": minutes,
                 "mode": "walking",
+                "city": city,
                 "color": colors[minutes],
                 "reachable_nodes": len(reachable),
                 "area_km2": round(
@@ -183,9 +212,9 @@ def _create_isochrone(latitude, longitude):
 
 
 
-def create_isochrone(latitude, longitude):
+def create_isochrone(latitude, longitude, city=None):
     with routing_lock:
-        return _create_isochrone(latitude, longitude)
+        return _create_isochrone(latitude, longitude, city)
 
 
 if __name__ == "__main__":
