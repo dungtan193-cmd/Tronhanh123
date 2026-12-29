@@ -111,7 +111,6 @@ def dashboard_ai():
 @router.get("/models")
 def ket_qua_mo_hinh():
     return {
-        "knn": doc_csv("legacy_ml/danh_gia_knn_buoc86.csv"),
         "random_forest": doc_csv("legacy_ml/danh_gia_random_forest_buoc86.csv"),
         "model_comparison": doc_csv("legacy_ml/so_sanh_3_mo_hinh_buoc86.csv"),
         "shap": doc_csv("legacy_ml/shap_feature_importance_buoc86.csv"),

@@ -49,9 +49,12 @@ def enqueue_room(conn, room_id):
                 updated_at = NOW()
         """, (room_id,))
     conn.commit()
-
-
+#Proximity Analysis để phân tích những tiện ích trong bán kính 1 km.
+# Overpass API: gửi truy vấn tới OpenStreetMap để thu thập tiện ích quanh một tọa độ.
+#Show code 2: Lấy dữ liệu tiện ích từ OSM
 def fetch_pois(lat, lon, radius=1500):
+    # Truy vấn JSON trong 30 giây, tìm trạm xe buýt, trường/đại học/bệnh viện và công viên.
+    # nwr bao gồm node, way và relation; around dùng bán kính mét quanh lat/lon.
     query = f"""
     [out:json][timeout:30];
     (
@@ -61,11 +64,19 @@ def fetch_pois(lat, lon, radius=1500):
     );
     out center;
     """
-
+#- nwr: Truy vấn Node, Way và Relation của OSM.
+# around: Tìm các đối tượng xung quanh tọa độ.
+# radius: Bán kính thu thập.
+# lat, lon: Vĩ độ và kinh độ.
+# bus_stop: Trạm xe buýt.
+# amenity: Nhóm tiện ích.
+# park: Công viên.
     errors = []
 
+    # Thử lần lượt máy chủ dự phòng nếu một máy chủ Overpass lỗi hoặc quá tải.
     for server in SERVERS:
         try:
+            # POST truy vấn Overpass; timeout giới hạn thời gian kết nối và phản hồi.
             response = requests.post(
                 server,
                 data={"data": query},
@@ -74,23 +85,32 @@ def fetch_pois(lat, lon, radius=1500):
                 },
                 timeout=(10, 45),
             )
+            # Báo lỗi HTTP nếu máy chủ trả mã lỗi thay vì dữ liệu.
             response.raise_for_status()
+            # Chỉ lấy danh sách đối tượng OSM trong phản hồi JSON.
             return response.json().get("elements", [])
         except (requests.RequestException, ValueError) as exc:
+            # Lưu lỗi mạng, HTTP hoặc JSON rồi thử máy chủ tiếp theo.
             errors.append(f"{server}: {exc}")
 
+    # Ném lỗi gọn để worker ghi nhận và lên lịch thử lại job.
     raise RuntimeError("; ".join(errors)[:1000])
 
 
+# Overpass API: chuẩn hóa kết quả OSM rồi lưu tiện ích thành điểm PostGIS.
 def save_pois(conn, elements):
     inserted = 0
 
     with conn.cursor() as cur:
+        # Xử lý lần lượt từng node, way hoặc relation do Overpass trả về.
         for element in elements:
+            # Thẻ OSM chứa loại tiện ích, tên và các thuộc tính nguồn.
             tags = element.get("tags", {})
+            # Node thường lưu tọa độ trực tiếp; way/relation có thể để trống.
             lat = element.get("lat")
             lon = element.get("lon")
 
+            # Way/relation thường không có tọa độ trực tiếp nên lấy tâm Overpass cung cấp.
             if lat is None or lon is None:
                 center = element.get("center") or {}
                 lat = center.get("lat")
@@ -99,6 +119,7 @@ def save_pois(conn, elements):
             if lat is None or lon is None:
                 continue
 
+            # Chuẩn hóa thẻ OSM thành nhóm tiện ích mà ứng dụng dùng để truy vấn/lọc.
             if tags.get("highway") == "bus_stop":
                 category = "bus_stop"
             elif tags.get("amenity") == "school":
@@ -110,8 +131,12 @@ def save_pois(conn, elements):
             elif tags.get("leisure") == "park":
                 category = "park"
             else:
+                # Bỏ loại OSM ngoài danh sách tiện ích của dự án.
                 continue
 
+            # ST_MakePoint nhận kinh độ trước, vĩ độ sau; SRID 4326 là WGS84.
+            # Chèn điểm và giữ nguyên thẻ OSM dạng JSONB để tra cứu thuộc tính nguồn.
+            # WHERE NOT EXISTS tránh lưu trùng cùng cặp osm_type/osm_id.
             cur.execute("""
                 INSERT INTO osm_pois (
                     osm_type, osm_id, name,
@@ -140,8 +165,10 @@ def save_pois(conn, elements):
                 element["id"],
             ))
 
+            # Cộng số hàng thực sự được thêm; hàng đã có sẵn không làm tăng bộ đếm.
             inserted += cur.rowcount
 
+    # Lưu toàn bộ tiện ích của phòng trong một lần commit.
     conn.commit()
     return inserted
 

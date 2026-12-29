@@ -1,6 +1,8 @@
 ﻿import { useEffect, useState } from "react";
 import { GeoJSON, useMap } from "react-leaflet";
 
+// Dijkstra: gọi API để tìm đường từ phòng đến tiện ích theo thời gian di chuyển.
+// GeoJSON: nhận hình học tuyến từ API rồi vẽ tuyến đó lên bản đồ Leaflet.
 export default function ChiDuongGIS({
     api,
     roomId,
@@ -9,9 +11,12 @@ export default function ChiDuongGIS({
     onResult,
     historicRental = false,
 }) {
+    // Lấy bản đồ Leaflet hiện tại để tự căn khung nhìn theo tuyến vừa tìm.
     const map = useMap();
+    // route giữ dữ liệu tuyến GeoJSON để các lớp bên dưới vẽ lên bản đồ.
     const [route, setRoute] = useState(null);
 
+    // Lấy mã tiện ích; dấu ?. giúp không lỗi khi người dùng chưa chọn tiện ích.
     const poiId = poi?.id;
 
     useEffect(() => {
@@ -22,12 +27,14 @@ export default function ChiDuongGIS({
             return;
         }
 
+        // Cho phép hủy yêu cầu cũ nếu người dùng đổi điểm đến hoặc phương tiện.
         const controller = new AbortController();
 
         onResult({
             loading: true
         });
 
+        // Gửi yêu cầu tính tuyến và nhận kết quả GeoJSON từ backend.
         const loadRoute = async () => {
             try {
                 const response = await fetch(
@@ -37,6 +44,7 @@ export default function ChiDuongGIS({
                     }
                 );
 
+                // Đọc JSON gồm thông tin tuyến, thời gian và khoảng cách.
                 const data = await response.json();
 
                 if (!response.ok || !data.success) {
@@ -49,6 +57,7 @@ export default function ChiDuongGIS({
 
                 if (controller.signal.aborted) return;
 
+                // Lưu tuyến để các lớp GeoJSON phía dưới được hiển thị.
                 setRoute(data.route);
 
                 onResult({
@@ -56,6 +65,7 @@ export default function ChiDuongGIS({
                     data
                 });
 
+                // Ghép điểm nối đầu, tuyến đường và điểm nối cuối để căn toàn tuyến.
                 const points = [
                     ...(data.route.start_connector?.coordinates || []),
                     ...(data.route.geometry?.coordinates || []),
@@ -63,6 +73,8 @@ export default function ChiDuongGIS({
                 ];
 
                 if (points.length > 1) {
+                    // Chuyển thứ tự GeoJSON [kinh độ, vĩ độ] sang Leaflet [vĩ độ, kinh độ].
+                    // Phóng bản đồ vừa đủ để thấy trọn tuyến đường.
                     map.fitBounds(
                         points.map(([lon, lat]) => [lat, lon]),
                         {
@@ -86,6 +98,7 @@ export default function ChiDuongGIS({
 
         loadRoute();
 
+        // Hủy fetch cũ khi component đóng hoặc đầu vào tuyến thay đổi.
         return () => controller.abort();
 
     }, [api, roomId, poiId, mode, map, onResult]);
@@ -94,6 +107,8 @@ export default function ChiDuongGIS({
 
     return (
         <>
+            {/* DIJKSTRA – TÌM ĐƯỜNG TỐI ƯU */}
+             {/* Show code 3: Hiển thị đường đi*/}
             {route.geometry && (
                 <GeoJSON
                     key={`${roomId}-${poiId}-${mode}-road`}
@@ -107,6 +122,7 @@ export default function ChiDuongGIS({
                 />
             )}
 
+            {/* GeoJSON: vẽ đoạn nối từ ghim phòng tới nút đường gần nhất. */}
             {route.start_connector && (
                 <GeoJSON
                     key={`${roomId}-${poiId}-${mode}-start`}
@@ -120,6 +136,7 @@ export default function ChiDuongGIS({
                 />
             )}
 
+            {/* GeoJSON: vẽ đoạn nối từ nút đường gần nhất tới tiện ích. */}
             {route.end_connector && (
                 <GeoJSON
                     key={`${roomId}-${poiId}-${mode}-end`}

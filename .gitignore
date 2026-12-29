@@ -63,6 +63,7 @@ osm_cache_buoc85/
 
 # Large map data
 *.osm.pbf
+/data/osm/
 
 # Local and temporary folders
 backups/

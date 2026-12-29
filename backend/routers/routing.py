@@ -7,6 +7,7 @@ import pandas as pd
 
 from database.connection import ket_noi_db
 from backend.routing_service import calculate_route
+from backend.rental_study_data import CITIES
 from backend.routers.rental_study import dataset
 
 router = APIRouter(
@@ -21,19 +22,26 @@ def route_to_reference_poi(
     poi_id: int,
     mode: Literal["walk", "motorcycle", "car"] = "walk",
 ):
+    # Dijkstra: endpoint lấy hai đầu mút; thuật toán tìm tuyến nằm trong calculate_route.
+    # Haversine: endpoint trả khoảng cách đường chim bay để so với quãng đường theo đường bộ.
+    # Tải bộ tin lịch sử và lọc đúng bản ghi có mã listing_id.
     frame, _ = dataset()
     matching = frame.loc[frame.id.eq(listing_id)]
     if matching.empty:
         raise HTTPException(status_code=404, detail="Không tìm thấy tin tham khảo.")
+    # Lấy bản ghi đầu tiên sau khi xác nhận mã tin tồn tại.
     listing = matching.iloc[0]
+    # Dừng nếu tin lịch sử chưa có tọa độ để tạo điểm đầu tuyến.
     if pd.isna(listing.latitude) or pd.isna(listing.longitude):
         raise HTTPException(status_code=422, detail="Tin tham khảo chưa có tọa độ.")
 
+    # Kết nối PostGIS để lấy tọa độ của tiện ích đích.
     conn = ket_noi_db()
     if conn is None:
         raise HTTPException(status_code=503, detail="Chưa kết nối được dữ liệu bản đồ.")
     try:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            # Tra tiện ích theo ID và chuyển tọa độ hình học về vĩ độ/kinh độ.
             cur.execute(
                 """
                 SELECT id, name, category, ST_Y(geom) AS latitude, ST_X(geom) AS longitude
@@ -47,36 +55,43 @@ def route_to_reference_poi(
     finally:
         conn.close()
 
+    # Haversine: đổi tọa độ phòng và tiện ích sang số thực trước khi tính khoảng cách thẳng.
+    # Chuyển tọa độ của tin và tiện ích từ dữ liệu nguồn thành số thực.
     start_lat, start_lon = float(listing.latitude), float(listing.longitude)
     end_lat, end_lon = float(poi["latitude"]), float(poi["longitude"])
+    # Haversine cần vĩ độ ở dạng radian để tính bằng các hàm lượng giác.
     lat1, lat2 = radians(start_lat), radians(end_lat)
+    # Tính độ chênh tọa độ; kinh độ cũng đổi sang radian trước khi đưa vào công thức.
     delta_lat, delta_lon = lat2 - lat1, radians(end_lon - start_lon)
+    # Haversine: tính đường chim bay; đây là số tham khảo khác với quãng đường theo mạng đường.
     haversine = 2 * 6371000 * asin(sqrt(
         sin(delta_lat / 2) ** 2 + cos(lat1) * cos(lat2) * sin(delta_lon / 2) ** 2
     ))
 
-    if listing.city == "hn":
-        try:
-            route = calculate_route(start_lat, start_lon, end_lat, end_lon, mode)
-        except (ValueError, FileNotFoundError) as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        route["estimated"] = False
-        route_note = "Tuyến tính theo mạng đường bộ OpenStreetMap của Hà Nội."
-    else:
-        # Bộ định tuyến đường bộ hiện chỉ có mạng Hà Nội; các thành phố còn lại
-        # dùng ước lượng quãng đường và tốc độ trung bình, không vẽ thành tuyến thật.
-        road_factor = 1.3
-        speed_kmh = {"walk": 4.5, "motorcycle": 22.0, "car": 18.0}[mode]
-        road_distance = haversine * road_factor
-        duration_minutes = max(1.0, road_distance / (speed_kmh * 1000 / 60))
-        route = {
-            "success": True, "mode": mode, "distance_m": round(road_distance, 1),
-            "distance_km": round(road_distance / 1000, 3),
-            "duration_seconds": round(duration_minutes * 60, 1),
-            "duration_minutes": round(duration_minutes, 1),
-            "geometry": None, "estimated": True,
-        }
-        route_note = "Ước lượng từ khoảng cách và tốc độ trung bình; chưa tính theo mạng đường thực tế."
+    try:
+        # Điểm đại diện cấp quận xa đường hơn nên cho phép snap 1.500 m; cấp khác 300 m.
+        # Tin lịch sử có thể chỉ được định vị tới quận; cho phép connector dài hơn
+        # nhưng giữ nguyên trên bản đồ để người xem thấy phần tọa độ đại diện.
+        max_snap_m = 1500 if listing.geocode_level == "district" else 300
+        # Dijkstra: chuyển hai tọa độ sang service để tìm tuyến trên mạng đường OSM.
+        route = calculate_route(
+            start_lat, start_lon, end_lat, end_lon, mode,
+            city=listing.city, max_snap_m=max_snap_m,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Mạng đường OSM cho {CITIES[listing.city]['label']} chưa được tạo.",
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # Gắn lời giải thích để UI phân biệt tuyến mạng đường với khoảng cách Haversine.
+    route["estimated"] = False
+    route_note = (
+        f"Tuyến theo mạng đường OpenStreetMap của {CITIES[listing.city]['label']}; "
+        "thời gian dựa trên tốc độ đường, chưa tính tình trạng giao thông hiện tại."
+    )
 
     return {
         "success": True, "room_id": listing_id,
@@ -128,7 +143,8 @@ def route_to_poi(
         "car"
     ] = "walk"
 ):
-
+    # Dijkstra: endpoint xác minh phòng/tiện ích rồi gọi service tính tuyến mạng đường.
+    # Mở PostGIS để lấy tọa độ xuất phát và điểm đến.
     conn = ket_noi_db()
 
     if conn is None:
@@ -144,6 +160,7 @@ def route_to_poi(
             cursor_factory=RealDictCursor
         ) as cur:
 
+            # Chỉ lấy phòng đã duyệt, đang hoạt động và có tọa độ đủ chính xác để chỉ đường.
             cur.execute(
                 """
                 SELECT
@@ -160,6 +177,7 @@ def route_to_poi(
                 (room_id,)
             )
 
+            # Đọc bản ghi phòng; không tìm thấy thì trả lỗi 404.
             room = cur.fetchone()
 
             if room is None:
@@ -169,6 +187,7 @@ def route_to_poi(
                     detail="Room not found"
                 )
 
+            # Tra tên, nhóm và tọa độ của tiện ích đích theo ID.
             cur.execute(
                 """
                 SELECT
@@ -183,6 +202,7 @@ def route_to_poi(
                 (poi_id,)
             )
 
+            # Đọc tiện ích; ID không hợp lệ thì trả lỗi 404.
             poi = cur.fetchone()
 
             if poi is None:
@@ -192,12 +212,14 @@ def route_to_poi(
                     detail="POI not found"
                 )
 
+            # Chuyển bốn tọa độ từ kết quả DB thành số thực cho PostGIS/service.
             start_lat = float(room["latitude"])
             start_lon = float(room["longitude"])
 
             end_lat = float(poi["latitude"])
             end_lon = float(poi["longitude"])
 
+            # Tính khoảng cách đường chim bay bằng geography WGS84, đơn vị mét.
             cur.execute(
                 """
                 SELECT ST_Distance(
@@ -219,6 +241,7 @@ def route_to_poi(
                 )
             )
 
+            # Lấy kết quả khoảng cách số từ PostGIS.
             straight_distance = float(
                 cur.fetchone()["distance_m"]
             )
@@ -261,6 +284,7 @@ def route_to_poi(
             flush=True
         )
 
+        # Dijkstra: tính tuyến đường bộ theo loại phương tiện được chọn.
         route = calculate_route(
             start_lat=start_lat,
             start_lon=start_lon,
@@ -269,6 +293,7 @@ def route_to_poi(
             mode=mode
         )
 
+        # Gắn hướng tuyến để frontend biết phòng là điểm xuất phát và tiện ích là đích.
         route["direction"] = "room_to_poi"
 
         route["origin"] = {
@@ -307,6 +332,12 @@ def route_to_poi(
             status_code=422,
             detail=str(exc)
         )
+
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Mạng đường OSM cho thành phố của phòng chưa được tạo.",
+        ) from exc
 
     except Exception as exc:
 

@@ -78,7 +78,7 @@ else:
 check('Phân trang và tìm kiếm', 'GET', '/api/rooms/paged?page=1&limit=6&keyword=&district=&price_range=all&area_range=all&room_type=all&sort=new',
       lambda s, b: (s == 200 and isinstance(b.get('data'), list) and isinstance(b.get('total'), int), f'HTTP {s}; tổng={b.get("total")}'))
 check('Thống kê phòng', 'GET', '/api/rooms/stats', lambda s, b: (s == 200 and isinstance(b.get('data'), dict) and 'total_rooms' in b['data'], f'HTTP {s}'))
-check('KNN dự đoán giá', 'GET', '/api/rooms/predict-price?area=25&district=', lambda s, b: (
+check('Dự đoán giá phòng', 'GET', '/api/rooms/predict-price?area=25&district=', lambda s, b: (
     s == 200 and isinstance(b.get('data'), dict) and isinstance(b['data'].get('predicted_price'), (int, float)),
     f'HTTP {s}; giá={((b.get("data") or {}).get("predicted_price"))}'))
 check('Chặn truy cập tin của tôi khi chưa đăng nhập', 'GET', '/api/rooms/my', auth_required)

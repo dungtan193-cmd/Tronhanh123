@@ -15,20 +15,16 @@ from lightgbm import LGBMRegressor
 import numpy as np
 import pandas as pd
 from scipy import stats
-from sklearn.base import clone
 from sklearn.cluster import KMeans
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import IsolationForest, StackingRegressor
 from sklearn.impute import SimpleImputer
-from sklearn.inspection import permutation_importance
 from sklearn.linear_model import RidgeCV
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score, silhouette_score
-from sklearn.model_selection import GridSearchCV, StratifiedGroupKFold
+from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.neighbors import BallTree
-from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.tree import DecisionTreeRegressor
 import statsmodels.formula.api as smf
 from statsmodels.stats.diagnostic import het_breuschpagan
 from statsmodels.stats.multitest import multipletests
@@ -88,16 +84,59 @@ def geo_folds(data, n):
     return list(splitter.split(data, data.city, groups)), groups
 
 
-def score(estimator, X, y):
-    return -mean_absolute_error(np.exp(y), np.exp(estimator.predict(X)))
-
-
 def measures(actual, predicted):
     return {
         "mae": float(mean_absolute_error(actual, predicted)),
         "rmse": float(np.sqrt(mean_squared_error(actual, predicted))),
         "r2": float(r2_score(actual, predicted)),
     }
+
+
+def base_estimators():
+    return [
+        ("xgb", regression(XGBRegressor(n_estimators=130, max_depth=4, learning_rate=0.045, subsample=0.9,
+                                        colsample_bytree=0.9, random_state=SEED, n_jobs=1))),
+        ("lgb", regression(LGBMRegressor(n_estimators=130, max_depth=5, num_leaves=17, learning_rate=0.045,
+                                        random_state=SEED, n_jobs=1, verbosity=-1))),
+        ("cat", regression(CatBoostRegressor(iterations=130, depth=5, learning_rate=0.045, random_seed=SEED,
+                                             thread_count=1, verbose=False, allow_writing_files=False))),
+    ]
+
+
+def stacking_model(cv):
+    return StackingRegressor(
+        estimators=base_estimators(), final_estimator=RidgeCV(alphas=[0.01, 0.1, 1, 10]), cv=cv, n_jobs=1,
+    )
+
+
+def grouped_cv_metrics(train, x_train, n_splits=5):
+    """Evaluate the base learners and their stack on held-out geographic groups."""
+    folds, _ = geo_folds(train, n_splits)
+    rows = []
+    model_names = (("xgb", "XGBoost"), ("lgb", "LightGBM"), ("cat", "CatBoost"))
+    for fold_number, (fit_indices, valid_indices) in enumerate(folds, start=1):
+        fold_train = train.iloc[fit_indices].reset_index(drop=True)
+        fold_valid = train.iloc[valid_indices].reset_index(drop=True)
+        x_fit = x_train.iloc[fit_indices].reset_index(drop=True)
+        x_valid = x_train.iloc[valid_indices].reset_index(drop=True)
+        inner_folds, _ = geo_folds(fold_train, n_splits)
+        model = stacking_model(inner_folds)
+        model.fit(x_fit, np.log(fold_train.unit_price))
+        predictions = {
+            label: np.exp(model.named_estimators_[name].predict(x_valid))
+            for name, label in model_names
+        }
+        predictions["Stacking"] = np.exp(model.predict(x_valid))
+        actual = fold_valid.unit_price.to_numpy()
+        for city in ("all", *CITIES):
+            mask = np.ones(len(fold_valid), dtype=bool) if city == "all" else fold_valid.city.eq(city).to_numpy()
+            for model_name, values in predictions.items():
+                rows.append({
+                    "fold": fold_number, "city": city, "model": model_name, "n": int(mask.sum()),
+                    **measures(actual[mask], values[mask]),
+                })
+        print(f"Completed geographic CV fold {fold_number}/{n_splits}", flush=True)
+    return rows
 
 
 def ols(train, test):
@@ -136,31 +175,51 @@ def ols(train, test):
 
 
 def correlations(data):
-    # Collapse coincident geocodes to medians so a district or street proxy is counted once.
+    # Pearson/Spearman: gộp tin trùng tọa độ bằng trung vị để một vị trí đại diện không bị đếm lặp.
+    # Pearson đo liên hệ tuyến tính; Spearman đo liên hệ theo thứ hạng giữa đơn giá và khoảng cách.
+    # Bỏ tin thiếu tọa độ, rồi gộp tin cùng vị trí bằng trung vị của giá và khoảng cách.
     x = data.dropna(subset=["latitude", "longitude"]).groupby(["latitude", "longitude"], as_index=False)[
         ["unit_price", "center_km", "university_km"]].median()
+    # Dùng seed cố định để lần bootstrap sau có thể lặp lại cùng kết quả.
     rng = np.random.default_rng(SEED)
+    # Danh sách kết quả tương quan sẽ trả về giao diện.
     output = []
+    # Đo riêng khoảng cách tới đại học và khoảng cách tới trung tâm.
     for feature in ("university_km", "center_km"):
+        # Chỉ giữ cặp đơn giá/khoảng cách đầy đủ và chuyển thành mảng số.
         pair = x[["unit_price", feature]].dropna().to_numpy()
+        # Bỏ phép kiểm định nếu ít hơn 4 vị trí hoặc khoảng cách không thay đổi.
         if len(pair) < 4 or np.unique(pair[:, 1]).size < 2:
             continue
+        # Tách hai cột thành biến giá y và biến khoảng cách.
         y, distance = pair.T
+        # Pearson: tính hệ số tương quan tuyến tính giữa đơn giá và khoảng cách.
         pearson = stats.pearsonr(y, distance)
+        # Lấy khoảng tin cậy 95% cho hệ số Pearson.
         lo, hi = pearson.confidence_interval(0.95)
+        # Ghi hệ số, p-value và khoảng tin cậy Pearson vào kết quả.
         output.append({"feature": feature, "method": "Pearson", "n": len(y), "coefficient": float(pearson.statistic),
                        "p": float(pearson.pvalue), "low": float(lo), "high": float(hi)})
+        # Spearman: đo xu hướng đồng biến/nghịch biến theo thứ hạng, không đòi hỏi tuyến tính.
         rho = stats.spearmanr(y, distance)
+        # Tạo mẫu bootstrap để ước lượng khoảng tin cậy 95% cho hệ số Spearman.
         samples = []
+        # Lấy mẫu lại các vị trí 300 lần có hoàn lại để ước lượng độ bất định.
         for _ in range(300):
+            # Sinh chỉ số bootstrap rồi tính Spearman trên mẫu tương ứng.
             i = rng.integers(0, len(y), size=len(y))
             value = stats.spearmanr(y[i], distance[i]).statistic
+            # Chỉ lưu hệ số hữu hạn; dữ liệu suy biến có thể sinh NaN.
             if np.isfinite(value):
                 samples.append(value)
+        # Phân vị 2,5% và 97,5% tạo khoảng bootstrap 95%.
         lo, hi = map(float, np.quantile(samples, [0.025, 0.975]))
+        # Ghi hệ số Spearman và khoảng tin cậy vào cùng cấu trúc kết quả.
         output.append({"feature": feature, "method": "Spearman", "n": len(y), "coefficient": float(rho.statistic),
                        "p": float(rho.pvalue), "low": lo, "high": hi})
+    # Điều chỉnh p-value theo Holm để hạn chế kết luận dương tính giả khi thử nhiều cặp.
     if output:
+        # Ghép từng p-value gốc với p-value đã điều chỉnh tương ứng.
         for row, p in zip(output, multipletests([r["p"] for r in output], method="holm")[1]):
             row["p_holm"] = float(p)
     return output
@@ -230,21 +289,37 @@ def apriori(data):
             "rules": sorted(rules, key=lambda r: (r["lift"], r["support"]), reverse=True)[:12]}
 
 
+# KMeans: gom tin theo vĩ độ, kinh độ và log đơn giá sau khi chuẩn hóa các thang đo.
+# Thử k từ 2 đến 6; chọn số cụm có Silhouette cao nhất để tô màu trên bản đồ.
 def clusters(data):
+    # Chỉ dùng tin có tọa độ; mỗi dòng tương ứng một tin được phân cụm.
     points = data.dropna(subset=["latitude", "longitude"]).copy()
+    # Không phân cụm khi số điểm quá ít để chỉ số Silhouette có ý nghĩa.
     if len(points) < 30:
         return None
+    # K-MEANS – PHÂN CỤM KHÔNG GIAN
+    #Show code 2: Chuẩn bị đầu vào
     X = points[["latitude", "longitude"]].assign(log_unit=np.log(points.unit_price))
+    # Chuẩn hóa tọa độ và giá về cùng thang đo để một biến không lấn át biến kia.
     scaled = StandardScaler().fit_transform(X)
     trials, best = [], None
+    # K-MEANS – PHÂN CỤM KHÔNG GIAN
+    #Show code 3: Thực hiện thuật toán
     for k in range(2, 7):
+        # Khởi tạo KMeans với k cụm; n_init thử nhiều tâm khởi tạo, seed giữ kết quả ổn định.
         model = KMeans(n_clusters=k, n_init=5, random_state=SEED)
+        # Huấn luyện và gán mỗi tin vào một cụm.
         labels = model.fit_predict(scaled)
+        # Silhouette cao hơn biểu thị các cụm tách biệt và gọn hơn trong dữ liệu này.
         value = float(silhouette_score(scaled, labels, sample_size=min(len(labels), 900), random_state=SEED))
+        # Lưu Silhouette và inertia để xem chất lượng từng giá trị k đã thử.
         trials.append({"k": k, "silhouette": value, "inertia": float(model.inertia_)})
+        # Giữ cấu hình có Silhouette cao nhất làm kết quả cuối cùng.
         if best is None or value > best[0]:
             best = (value, k, labels)
+    # Gắn nhãn của cấu hình tốt nhất vào từng tin để bản đồ tô màu theo cụm.
     points["cluster"] = best[2] + 1
+    # Tóm tắt quy mô, trung vị đơn giá/khoảng cách và các quận tiêu biểu của mỗi cụm.
     groups = []
     for number, group in points.groupby("cluster"):
         groups.append({"cluster": int(number), "n": len(group), "unit_median": float(group.unit_price.median()),
@@ -453,37 +528,17 @@ def run(directory=DATA):
     actual = test.unit_price.to_numpy()
     removed_anomalies = int((~training_inliers).sum())
     print(f"Training pool {len(train_pool)}; removed {removed_anomalies} anomalies; fit {len(train)} / test {len(test)}", flush=True)
-    references = train.groupby(["city", "district"]).unit_price.median()
-    fallback = train.groupby("city").unit_price.median()
-    baseline = test.set_index(["city", "district"]).index.map(references).to_numpy(dtype=float)
-    ols_values, diagnostics = ols(train, test)
-    predictions = {"Trung vị quận": np.where(np.isnan(baseline), test.city.map(fallback), baseline), "OLS": ols_values}
+    _, diagnostics = ols(train, test)
+    predictions = {}
     cv, _ = geo_folds(train, 5)
-    tree = GridSearchCV(regression(DecisionTreeRegressor(random_state=SEED, min_samples_leaf=8)),
-                        {"model__max_depth": [4, 7, 10]}, cv=cv, scoring=score, n_jobs=1)
-    knn = GridSearchCV(regression(KNeighborsRegressor(weights="distance", n_jobs=1)),
-                        {"model__n_neighbors": [10, 25, 45]}, cv=cv, scoring=score, n_jobs=1)
-    for name, tuning in (("Cây hồi quy", tree), ("k-NN", knn)):
-        tuning.fit(x_train, y)
-        predictions[name] = np.exp(tuning.predict(x_test))
-    base = [
-        ("xgb", regression(XGBRegressor(n_estimators=130, max_depth=4, learning_rate=0.045, subsample=0.9,
-                                        colsample_bytree=0.9, random_state=SEED, n_jobs=1))),
-        ("lgb", regression(LGBMRegressor(n_estimators=130, max_depth=5, num_leaves=17, learning_rate=0.045,
-                                        random_state=SEED, n_jobs=1, verbosity=-1))),
-        ("cat", regression(CatBoostRegressor(iterations=130, depth=5, learning_rate=0.045, random_seed=SEED,
-                                             thread_count=1, verbose=False, allow_writing_files=False))),
-    ]
-    stack = StackingRegressor(estimators=base, final_estimator=RidgeCV(alphas=[0.01, 0.1, 1, 10]), cv=cv, n_jobs=1)
+    cv_metrics = grouped_cv_metrics(train, x_train)
+    stack = stacking_model(cv)
     stack.fit(x_train, y)
     for name, label in (("xgb", "XGBoost"), ("lgb", "LightGBM"), ("cat", "CatBoost")):
         predictions[label] = np.exp(stack.named_estimators_[name].predict(x_test))
     stacked = np.exp(stack.predict(x_test))
     predictions["Stacking"] = stacked
     print("Fit models. Evaluating statistical tests, association rules and spatial clusters", flush=True)
-    importance = permutation_importance(stack, x_test, np.log(actual), scoring=score, random_state=SEED, n_repeats=3, n_jobs=1)
-    no_amenities = regression(clone(tree.best_estimator_.named_steps["model"]), [c for c in NUMERIC if c not in AMENITIES])
-    no_amenities.fit(x_train, y)
     metrics = {}
     for city in ("all", *CITIES):
         mask = np.ones(len(test), dtype=bool) if city == "all" else test.city.eq(city).to_numpy()
@@ -502,15 +557,11 @@ def run(directory=DATA):
         "train_pool": len(train_pool), "train": len(train), "removed_anomalies": removed_anomalies, "test": len(test),
         "anomaly_filter": {"method": "Isolation Forest", "pool_samples": len(train_pool),
                            "removed": removed_anomalies, "used_for_training": len(train)},
-        "cv_folds": len(cv), "metrics": metrics, "spatial_comparison": spatial_comparison,
+        "cv_folds": len(cv), "cv_metrics": cv_metrics, "metrics": metrics,
+        "spatial_comparison": spatial_comparison,
         "gwr": gwr_summary, "shap_summary": shap_summary, "ols": diagnostics, "statistics": analyses,
-        "params": {"tree": tree.best_params_["model__max_depth"], "knn": knn.best_params_["model__n_neighbors"],
-                   "ridge_alpha": float(stack.final_estimator_.alpha_)},
-        "importance": sorted([{"feature": f, "delta_mae": float(v)} for f,v in zip(FEATURES, importance.importances_mean)],
-                             key=lambda row: row["delta_mae"], reverse=True),
+        "params": {"ridge_alpha": float(stack.final_estimator_.alpha_)},
         "error": error_groups(test, actual, stacked), "anomalies": anomalies,
-        "ablation": {"mae_with_amenities": float(mean_absolute_error(actual, predictions["Cây hồi quy"])),
-                     "mae_without_amenities": float(mean_absolute_error(actual, np.exp(no_amenities.predict(x_test))))},
     }
     publish(directory / "model.joblib", lambda p: joblib.dump({"pipeline": stack, "features": FEATURES,
                                                            "dataset_sha256": result["dataset_sha256"],

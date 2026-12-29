@@ -294,7 +294,7 @@ app.include_router(gis_v2_router)
 
 
 
-# BUOC 100.4 - ISOCHRONE MAP
+
 
 from backend.routers.isochrone import router as isochrone_router
 

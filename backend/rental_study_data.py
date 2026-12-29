@@ -130,6 +130,8 @@ def download(url, max_bytes):
     return data
 
 
+# Data cleaning: lọc giá/diện tích ngoài ngưỡng, ngày lỗi,
+# địa chỉ không khớp quận và tin trùng; đồng thời ghi bộ đếm lý do loại.
 def load_ads(raw):
     clean, audit = {}, {}
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -195,11 +197,13 @@ def load_ads(raw):
 
 
 def within(point, bounds):
+    # WGS84: kiểm tra vĩ độ/kinh độ có nằm trong khung thành phố hay không.
     lat, lon = point
     x0, y0, x1, y1 = bounds
     return x0 <= lon <= x1 and y0 <= lat <= y1
 
 
+# Point-in-Polygon: đọc ranh giới quận và chọn một điểm đại diện nằm bên trong mỗi vùng.
 def district_boundaries():
     shapes = defaultdict(list)
     for feature in json.loads(download(BOUNDARY_FILE, 12_000_000))["features"]:
@@ -225,6 +229,7 @@ def clean_name(value):
     return value.strip()
 
 
+
 def osm_extract(rows):
     wanted_roads = {k for row in rows for k in row["_roads"] if k}
     wanted_wards = {ward_key(row["ward"]) for row in rows if row["ward"]}
@@ -243,6 +248,7 @@ def osm_extract(rows):
 
 
 def read_osm(index):
+    # OpenStreetMap: đọc tên đường/phường cần tìm do tiến trình chuẩn bị gửi qua stdin.
     import osmium
 
     roads, ward_names = json.load(sys.stdin)
@@ -251,6 +257,7 @@ def read_osm(index):
     with osmium.io.Reader(str(OSM)) as reader:
         timestamp = reader.header().get("osmosis_replication_timestamp")
     processor = osmium.FileProcessor(str(OSM), osmium.osm.NODE | osmium.osm.WAY)
+    # Lập chỉ mục vị trí node và chỉ quét các đối tượng có thẻ highway/place/amenity.
     processor.with_locations(f"sparse_file_array,{index}").with_filter(osmium.filter.KeyFilter("highway", "place", "amenity"))
     for obj in processor:
         tags = obj.tags
@@ -262,6 +269,7 @@ def read_osm(index):
         ward = obj.is_node() and tags.get("place") in ("suburb", "quarter", "village", "neighbourhood", "town") and ward_key(name) in wanted_wards
         if not (road or ward or school):
             continue
+        # Node dùng tọa độ trực tiếp; way lấy node giữa làm tọa độ đại diện.
         if obj.is_node():
             if not obj.location.valid():
                 continue
@@ -286,81 +294,136 @@ def read_osm(index):
     print(json.dumps([list(road_points.items()), list(wards.items()), campuses, timestamp]))
 
 
+# HAVERSINE – TÍNH KHOẢNG CÁCH ĐỊA LÝ
+#Show code 2: Công thức tính
 def haversine(point, target):
+    # Đổi độ sang radian vì các hàm lượng giác của NumPy dùng radian.
     Lat, Lon = np.radians(np.asarray(point)).T
+    # Đổi tọa độ đích sang radian để so sánh với toàn bộ điểm đầu vào.
     lat, lon = np.radians(target)
+    # Tính bình phương nửa dây cung theo công thức Haversine.
     a = np.sin((Lat - lat) / 2) ** 2 + np.cos(Lat) * math.cos(lat) * np.sin((Lon - lon) / 2) ** 2
+    # Đổi góc trung tâm thành kilômét; clip tránh sai số làm căn bậc hai âm.
     return 2 * EARTH_KM * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
 
 
 def xyz(points):
+    # KDTree: đổi vĩ độ/kinh độ thành vector trên mặt cầu đơn vị để tìm gần nhất ổn định.
     lat, lon = np.radians(np.asarray(points)).T
+    # Tạo ba thành phần X/Y/Z của vector cầu từ kinh độ và vĩ độ.
     return np.column_stack((np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)))
 
 
 def university_index(values):
+    # KDTree: bỏ các điểm đại học trùng gần nhau trước khi dựng cây tìm láng giềng nhanh.
     candidates = defaultdict(list)
     filtered = []
+    # Sắp theo tên/vị trí để loại trùng lặp theo thứ tự ổn định.
     for name, point in sorted(values):
+        # Chỉ so với những trường đã giữ cùng tên.
         same_name = candidates[key(name)]
+        # Bỏ điểm cùng tên nằm cách một trường đã giữ dưới 200 m.
         if any(float(haversine(point, other)) < 0.2 for other in same_name):
             continue
+        # Lưu điểm hợp lệ để chống trùng cho các lượt sau.
         same_name.append(point)
+        # Giữ tên và tọa độ gốc để trả về trường gần nhất.
         filtered.append((name, point))
     if not filtered:
         raise RuntimeError("OSM extract has no named universities for one of the study cities")
+    # Dựng cKDTree từ vector cầu; kết quả query dùng được để tra trường gần nhất nhanh.
     return filtered, cKDTree(xyz([p for _, p in filtered]))
 
 
+# Point-in-Polygon: đối chiếu các điểm OSM với ranh giới; ưu tiên đường, phường rồi tới điểm đại diện quận.
+# Tọa độ đã làm tròn là vị trí đại diện, không phải địa chỉ căn nhà được xác minh.
 def geocode(rows, boundaries, roads, wards, campuses):
+    # Tạo một KDTree đại học cho mỗi thành phố để truy vấn trường gần nhất.
     indexes = {city: university_index(campuses[city]) for city in CITIES}
+    # Xử lý từng tin; mỗi tin được gắn tọa độ đại diện trong đúng thành phố/quận.
     for row in rows:
+        # Lấy khóa thành phố/quận để tra đúng ranh giới hành chính.
         city, district = row["city"], row["district"]
+        # Lấy polygon quận và điểm đại diện fallback đã chuẩn bị trước đó.
         boundary = boundaries.get((city, district))
+        # Khởi tạo thuộc tính không có dữ liệu; sau đó cập nhật nếu tìm thấy vị trí.
         row.update(street="", latitude=None, longitude=None, geocode_level="unmatched",
                    center_km=None, university_km=None, university_name="", universities_1km=None)
+        # Lấy các tên đường suy ra từ địa chỉ gốc của tin.
         candidates = row.pop("_roads")
+        # Không có polygon khớp thì giữ tin ở trạng thái chưa định vị.
         if boundary is None:
             continue
+        # geom dùng kiểm tra bao phủ; point là vị trí fallback trong quận.
         geom, point = boundary
 
+        # Point-in-Polygon – Kiểm tra điểm thuộc vùng
+        # Point-in-Polygon: chỉ giữ các điểm OSM được hình ranh giới quận hiện tại bao phủ.
         def covered(items):
+            # Shapely nhận tọa độ (x,y) tức (kinh độ,vĩ độ), nên đảo thứ tự p=(vĩ độ,kinh độ).
             return [(name, p) for name, p in items if geom.covers(Point(p[1], p[0]))]
 
+        # Tìm điểm đại diện phường nếu tên phường của tin khớp được một điểm nằm trong quận.
         nearby_wards = covered(wards.get((city, ward_key(row["ward"])), [])) if row["ward"] else []
+        # Mặc định dùng điểm đại diện quận khi chưa tìm thấy phường hoặc đường.
         level = "district"
         if len(nearby_wards) == 1:
+            # Một phường khớp duy nhất: nâng độ chính xác đại diện từ quận lên phường.
             _, point = nearby_wards[0]
             level = "ward"
+        # Thử các tên đường theo thứ tự ưu tiên đã lấy từ địa chỉ tin đăng.
         for street in candidates:
+            # Chỉ xét tọa độ OSM của đường có tên đang thử và nằm trong polygon quận.
             matches = covered(roads.get((city, street), []))
             if matches:
+                # Nếu có nhiều điểm cùng đường, chọn điểm gần tâm đại diện hiện tại nhất.
                 row["street"], point = min(matches, key=lambda pair: haversine(pair[1], point))
+                # Ghi nhận mức định vị theo đường và dừng thử các tên tiếp theo.
                 level = "street"
                 break
+        # Làm tròn tọa độ để giảm độ chính xác hiển thị của vị trí lịch sử.
         point = privacy_coordinate(point)
+        # Lấy danh sách trường và KDTree đã dựng cho thành phố hiện tại.
         nearest, tree = indexes[city]
+        # Đổi điểm của tin thành vector cầu đúng hệ tọa độ của KDTree.
         vector = xyz([point])[0]
+        # KDTree: tìm vị trí trường gần nhất với tọa độ đại diện của tin.
         _, index = tree.query(vector)
+        # Dùng chỉ số trả về để lấy tên và tọa độ trường tương ứng.
         campus, campus_point = nearest[int(index)]
+        # Ghi tọa độ, mức định vị và các khoảng cách/đếm tiện ích vào tin.
         row.update(latitude=point[0], longitude=point[1], geocode_level=level,
+                   #HAVERSINE – TÍNH KHOẢNG CÁCH ĐỊA LÝ
+                   #Show code 1: Áp dụng công thức vào dữ liệu
                    center_km=round(float(haversine(point, CITIES[city]["center"])), 3),
                    university_km=round(float(haversine(point, campus_point)), 3), university_name=campus,
+                   
                    universities_1km=len(tree.query_ball_point(vector, 2 * math.sin(0.5 / EARTH_KM))))
+        # point: Tọa độ phòng.
+        # CITIES[city]["center"]: Tọa độ trung tâm thành phố.
+        # campus_point: Tọa độ trường đại học gần nhất.
+        # round(..., 3): Làm tròn ba chữ số thập phân.
+        
     return {city: [name for name, _ in index[0]] for city, index in indexes.items()}
 
 
+# Chỉ tính cho tọa độ đại diện ở cấp đường/phường; các tin cấp quận không có độ chính xác này sẽ để thiếu.
 def add_nearby_features(rows):
     """Read one PostGIS snapshot per batch. Identical coordinates share the same GIS measurements."""
     from database.connection import ket_noi_db
     from psycopg2.extras import execute_values
 
+    # Gom các tin có cùng tọa độ để chỉ truy vấn PostGIS một lần cho một vị trí.
     coordinates = {}
     for row in rows:
+        # Đặt sẵn các trường GIS ở trạng thái thiếu trước khi lọc điểm đủ chất lượng.
         row.update(dict.fromkeys(NEARBY_FEATURES))
+        # Chỉ dùng vị trí cấp đường/phường; điểm cấp quận quá thô nên không đo tiện ích.
         if row["geocode_level"] in ("street", "ward") and row["longitude"] not in (None, "") and row["latitude"] not in (None, ""):
+            # Chuẩn hóa tọa độ thành số và dùng làm khóa gộp các tin trùng vị trí.
             point = (float(row["longitude"]), float(row["latitude"]))
             coordinates.setdefault(point, []).append(row)
+    # Không có điểm đủ chất lượng thì giữ các trường tiện ích thiếu và kết thúc.
     if not coordinates:
         return
 
@@ -368,7 +431,9 @@ def add_nearby_features(rows):
     if conn is None:
         raise RuntimeError("Không kết nối được PostGIS để tính tiện ích.")
     with closing(conn), conn, conn.cursor() as cursor:
+        # Đọc cùng một ảnh chụp dữ liệu, không ghi thay đổi vào cơ sở dữ liệu.
         conn.set_session(isolation_level="REPEATABLE READ", readonly=True)
+        # Kiểm tra từng thành phố có đủ bốn lớp POI cần cho bộ đặc trưng phân tích.
         for city in {r["city"] for group in coordinates.values() for r in group}:
             cursor.execute("""
                 SELECT count(DISTINCT category) FROM osm_pois
@@ -377,15 +442,21 @@ def add_nearby_features(rows):
             """, CITIES[city]["bounds"])
             if cursor.fetchone()[0] != 4:
                 raise ValueError(f"Thiếu lớp dữ liệu tiện ích tại {city}.")
+
+        # Truyền toàn bộ vị trí vào SQL một lần thay vì gửi một truy vấn cho từng tin.
         measurements = execute_values(cursor, """
+            -- locations là danh sách (kinh độ, vĩ độ) được execute_values chèn vào.
             WITH locations(lon, lat) AS (VALUES %s),
+            -- points đổi mỗi cặp tọa độ sang geography WGS84 để đo bằng mét.
             points AS (SELECT lon, lat, ST_SetSRID(ST_MakePoint(lon, lat),4326)::geography AS g FROM locations)
             SELECT lon, lat, hospital.km, counts.schools, counts.stops, counts.parks
             FROM points CROSS JOIN LATERAL (
+                -- KNN <-> sắp bệnh viện theo khoảng cách địa lý rồi lấy bệnh viện gần nhất.
                 SELECT ST_Distance(p.geom::geography, points.g) / 1000 AS km
                 FROM osm_pois p WHERE p.category = 'hospital' AND p.geom IS NOT NULL
                 ORDER BY p.geom::geography <-> points.g LIMIT 1
             ) hospital CROSS JOIN LATERAL (
+                -- Đếm từng loại tiện ích nằm trong 1.000 m quanh điểm đang xét.
                 SELECT count(*) FILTER (WHERE category='school') AS schools,
                        count(*) FILTER (WHERE category='bus_stop') AS stops,
                        count(*) FILTER (WHERE category='park') AS parks
@@ -415,6 +486,8 @@ def publish(path, write):
         temporary.unlink(missing_ok=True)
 
 
+# Data pipeline: làm sạch 5.000 tin → lấy mẫu theo thành phố → gắn tọa độ OSM
+# → tính khoảng cách/tiện ích → xuất bộ dữ liệu phân tích.
 def prepare():
     raw = download(RENTAL_ARCHIVE, 4_000_000)
     clean, audit = load_ads(raw)

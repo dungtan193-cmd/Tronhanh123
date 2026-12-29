@@ -35,6 +35,7 @@ GENERATED ALWAYS AS (
         WHEN latitude BETWEEN -90 AND 90
          AND longitude BETWEEN -180 AND 180
         THEN ST_Transform(
+            ##hệ tọa độ
             ST_SetSRID(
                 ST_MakePoint(longitude, latitude),
                 4326

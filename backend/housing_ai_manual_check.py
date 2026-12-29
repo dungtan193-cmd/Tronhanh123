@@ -1,10 +1,14 @@
 ﻿from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.middleware.sessions import SessionMiddleware
 
+from backend.routers.admin import kiem_tra_admin
 from backend.routers.housing_ai import router
 
 app = FastAPI()
+app.add_middleware(SessionMiddleware, secret_key="test-only-session-key")
 app.include_router(router)
+app.dependency_overrides[kiem_tra_admin] = lambda: 1
 
 client = TestClient(app)
 

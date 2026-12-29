@@ -954,7 +954,6 @@ button, input, select, textarea { font-family: inherit; }
   .section-heading h2 { font-size: 21px; }
 }
 
-/* BƯỚC 82 - DỰ ĐOÁN GIÁ KNN */
 .prediction-box { scroll-margin-top: 90px; }
 .prediction-box p { margin: 8px 0; line-height: 1.5; }
 .prediction-form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }

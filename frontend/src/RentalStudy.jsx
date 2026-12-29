@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import L from 'leaflet'
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, Treemap, XAxis, YAxis } from 'recharts'
-import { CircleMarker, MapContainer, Popup, Rectangle, TileLayer } from 'react-leaflet'
+import { CircleMarker, MapContainer, Popup, Rectangle, TileLayer, useMap } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import './HousingDashboard.css'
 
 const API = 'http://localhost:8000/api/rental-study'
 const UNIT = 'nghìn đ/m²/tháng'
-const TABS = { overview: 'Tổng quan', districts: 'Theo quận/huyện', models: 'Định giá bằng AI', market: 'Phân tích thị trường', gis: 'Bản đồ', listings: 'Danh sách tin' }
+const TABS = { overview: 'Tổng quan', districts: 'Theo quận/huyện', models: 'Định giá bằng AI', market: 'Phân tích thị trường', anomalies: 'Phòng giá bất thường', gis: 'Bản đồ', listings: 'Danh sách tin' }
+const REQUIRED_PRICE_MODELS = new Set(['XGBoost', 'LightGBM', 'CatBoost', 'Stacking'])
 const MODEL_NAMES = {
-  'Trung vị quận': 'Mốc so sánh · giá trung vị của quận',
-  OLS: 'Hồi quy tuyến tính (OLS)',
-  'Cây hồi quy': 'Cây quyết định',
-  'k-NN': 'k láng giềng gần nhất (k-NN)',
   XGBoost: 'XGBoost · cây tăng cường',
   LightGBM: 'LightGBM · cây tăng cường nhanh',
   CatBoost: 'CatBoost · cây tăng cường cho dữ liệu phân loại',
@@ -291,6 +289,12 @@ function Market({ rows, kinds, results }) {
     </Panel>
     <Panel title="Ma trận tương quan Pearson" note="Từng ô thể hiện hệ số tương quan tuyến tính trên các dòng đủ dữ liệu trong bộ lọc hiện tại." wide><Matrix rows={rows} /></Panel>
     {results && <>
+      <Panel title="Hồi quy tuyến tính (OLS): mức thay đổi giá theo khoảng cách" note={'OLS định lượng mối liên hệ khi giữ các yếu tố khác cố định. R² hiệu chỉnh = ' + fmt(results.ols.adjusted_r2) + '. Kiểm định Breusch–Pagan có p = ' + pValue(results.ols.breusch_pagan_p) + '; sai số chuẩn dùng ' + results.ols.se + '.'} wide>
+        <Table headers={['Yếu tố', 'Hệ số ước tính', 'Khoảng tin cậy 95%', 'Thay đổi mỗi km (%)', 'VIF · trùng lặp thông tin']} rows={results.ols.coefficients.map(r => [
+          label(r.term), fmt(r.estimate), fmt(r.low) + ' đến ' + fmt(r.high), fmt(r.percent_per_km), fmt(results.ols.vif.find(v => v.term === r.term)?.vif),
+        ])} />
+        <p className="rs-note">Hệ số của khoảng cách tới trung tâm cho biết đơn giá thay đổi ước tính bao nhiêu phần trăm khi xa thêm 1 km; đây là mối liên hệ thống kê, không khẳng định quan hệ nhân quả.</p>
+      </Panel>
       <Panel title="Giá liên hệ với khoảng cách như thế nào?" note="Kiểm định trên toàn thành phố đang chọn. H₀ là hệ số tương quan bằng 0, H₁ là khác 0. Mức ý nghĩa 5% sau hiệu chỉnh Holm." wide>
         <Table headers={['Khoảng cách', 'Kiểm định', 'Số vị trí', 'Hệ số', 'Khoảng tin cậy 95%', 'p-value', 'p Holm']}
           rows={results.correlations.map(r => [label(r.feature), r.method, fmt(r.n), fmt(r.coefficient), fmt(r.low) + ' đến ' + fmt(r.high), pValue(r.p), pValue(r.p_holm)])} />
@@ -310,7 +314,8 @@ function Market({ rows, kinds, results }) {
   </div>
 }
 
-function gridCells(rows) {
+
+function gridCells(rows, minimumListings = 10) {
   const grid = 0.015
   const cells = new Map()
   for (const r of rows) {
@@ -321,7 +326,7 @@ function gridCells(rows) {
     if (!cells.has(k)) cells.set(k, { k, bounds: [[y * grid, x * grid], [(y + 1) * grid, (x + 1) * grid]], prices: [] })
     cells.get(k).prices.push(r.unit_price)
   }
-  return [...cells.values()].filter(cell => cell.prices.length >= 10).map(cell => ({ ...cell, median: median(cell.prices) }))
+  return [...cells.values()].filter(cell => cell.prices.length >= minimumListings).map(cell => ({ ...cell, median: median(cell.prices) }))
 }
 
 function spatialPoints(rows, members) {
@@ -360,6 +365,7 @@ function numericBins(values, count = 8) {
   return bins
 }
 
+
 function scaleFor(values, feature) {
   const bins = numericBins(values, 5)
   return {
@@ -377,6 +383,7 @@ function scaleFor(values, feature) {
     })),
   }
 }
+
 
 function aggregateMapPoints(rows) {
   const groups = new Map()
@@ -407,33 +414,73 @@ function mapValue(row, feature) {
   return feature === 'kind' ? row.kind : row[feature]
 }
 
-function AttributeMap({ city, feature, points, cells, scale }) {
+function AttributePoints({ points, feature, scale }) {
+  const map = useMap()
+  const [zoom, setZoom] = useState(() => map.getZoom())
+  useEffect(() => {
+    const updateZoom = () => setZoom(map.getZoom())
+    map.on('zoomend', updateZoom)
+    return () => map.off('zoomend', updateZoom)
+  }, [map])
+
+  const zoomScale = 1 + Math.min(.48, Math.max(0, zoom - 10) * .08)
+  return points.map(point => {
+    const value = mapValue(point, feature)
+    const color = feature === 'kind' ? KIND_COLORS[point.kind] || KIND_COLORS.other : scale.color(value)
+    const radius = Math.min(5, 3 + Math.sqrt(point.count) * .25) * zoomScale
+    return <CircleMarker key={point.key} center={[point.latitude, point.longitude]} radius={radius}
+      pathOptions={{ color: '#fff', fillColor: color, fillOpacity: .9, weight: 1.25, className: 'rs-map-data-point' }}>
+      <Popup>
+        <strong>{[point.street, point.ward, point.district].filter(Boolean).join(', ')}</strong><br />
+        {fmt(point.count)} tin tại điểm đại diện<br />
+        {MAP_METRICS[feature].label}: {MAP_METRICS[feature].format(value)}
+      </Popup>
+    </CircleMarker>
+  })
+}
+
+function FilteredMapViewport({ city, active, points, cells, fallbackPoints, isPricePerArea }) {
+  const map = useMap()
+  const hadFilters = useRef(false)
+  useEffect(() => {
+    const wasFiltered = hadFilters.current
+    hadFilters.current = active
+    if (!active) {
+      if (wasFiltered) map.flyTo(city.center, 10, { animate: true, duration: .65 })
+      return undefined
+    }
+
+    const timer = window.setTimeout(() => {
+      const visiblePoints = isPricePerArea ? cells.flatMap(cell => cell.bounds) : points.map(point => [point.latitude, point.longitude])
+      const coordinates = visiblePoints.length ? visiblePoints : fallbackPoints.map(point => [point.latitude, point.longitude])
+      if (!coordinates.length) return
+      const bounds = L.latLngBounds(coordinates)
+      if (bounds.isValid()) map.flyToBounds(bounds, { padding: [18, 18], maxZoom: 15.5, animate: true, duration: .65 })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [map, city.center, active, points, cells, fallbackPoints, isPricePerArea])
+  return null
+}
+
+
+function AttributeMap({ city, feature, points, cells, fallbackPoints, scale, filtersActive }) {
   const isPricePerArea = feature === 'unit_price'
-  return <MapContainer key={city.id} center={city.center} zoom={10} className="rs-map" scrollWheelZoom={false}>
+  return <MapContainer key={city.id} center={city.center} zoom={10} zoomSnap={0.5} zoomDelta={0.5}
+    zoomAnimation markerZoomAnimation className="rs-map" scrollWheelZoom>
     <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a>" />
+    <FilteredMapViewport city={city} active={filtersActive} points={points} cells={cells}
+      fallbackPoints={fallbackPoints} isPricePerArea={isPricePerArea} />
     <CircleMarker center={city.center} radius={7} pathOptions={{ color: '#fff', fillColor: MAP_CENTER, fillOpacity: 1, weight: 2 }}>
       <Popup>{city.landmark} · mốc trung tâm</Popup>
     </CircleMarker>
     {isPricePerArea ? cells.map(cell => <Rectangle key={cell.k} bounds={cell.bounds}
       pathOptions={{ color: '#fff', fillColor: scale.color(cell.median), fillOpacity: .78, weight: 1.5 }}>
       <Popup>{fmt(cell.prices.length)} tin · Đơn giá trung vị {fmt(cell.median)} {UNIT}</Popup>
-    </Rectangle>) : points.map(point => {
-      const value = mapValue(point, feature)
-      const color = feature === 'kind' ? KIND_COLORS[point.kind] || KIND_COLORS.other : scale.color(value)
-      return <CircleMarker key={point.key} center={[point.latitude, point.longitude]}
-        radius={Math.min(9, 4 + Math.sqrt(point.count) / 2)}
-        pathOptions={{ color: '#fff', fillColor: color, fillOpacity: .9, weight: 1.5 }}>
-        <Popup>
-          <strong>{[point.street, point.ward, point.district].filter(Boolean).join(', ')}</strong><br />
-          {fmt(point.count)} tin tại điểm đại diện<br />
-          {MAP_METRICS[feature].label}: {MAP_METRICS[feature].format(value)}
-        </Popup>
-      </CircleMarker>
-    })}
+    </Rectangle>) : <AttributePoints points={points} feature={feature} scale={scale} />}
   </MapContainer>
 }
 
-function AttributeDistribution({ feature, rows, cells }) {
+function AttributeDistribution({ feature, rows, cells, filtersActive }) {
   const isPricePerArea = feature === 'unit_price'
   const source = isPricePerArea ? cells.map(cell => cell.median) : rows.map(row => row[feature]).filter(Number.isFinite)
   const bins = feature === 'kind'
@@ -466,7 +513,7 @@ function AttributeDistribution({ feature, rows, cells }) {
       ? chartRows.map(row => ({ color: KIND_COLORS[row.kind] || GREEN, label: row.label }))
       : [{ color: GREEN, label: isPricePerArea ? 'Số ô bản đồ theo khoảng đơn giá' : 'Số tin theo khoảng giá trị' }]} />
     <p className="rs-note">{isPricePerArea
-      ? 'Mỗi cột là số ô bản đồ trong một khoảng đơn giá. Chỉ dùng ô có ít nhất 10 tin đã định vị tới đường hoặc phường.'
+      ? `Mỗi cột là số ô bản đồ trong một khoảng đơn giá. ${filtersActive ? 'Khi lọc, ô có thể chỉ gồm 1 tin phù hợp.' : 'Không lọc, mỗi ô cần ít nhất 10 tin đã định vị tới đường hoặc phường.'}`
       : feature === 'kind' ? 'Mỗi cột là số tin thuộc một loại hình, tính trên các tin đã định vị tới đường hoặc phường.'
         : 'Mỗi cột là số tin thuộc một khoảng giá trị, tính trên các tin đã định vị tới đường hoặc phường.'}</p>
   </>
@@ -475,7 +522,7 @@ function AttributeDistribution({ feature, rows, cells }) {
 function ClusterMap({ city, rows, clusters }) {
   const points = useMemo(() => spatialPoints(rows, clusters?.members), [rows, clusters])
   return <>
-    <MapContainer key={city.id} center={city.center} zoom={10} className="rs-map" scrollWheelZoom={false}>
+    <MapContainer key={city.id} center={city.center} zoom={10} className="rs-map" scrollWheelZoom>
       <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a>" />
       <CircleMarker center={city.center} radius={7} pathOptions={{ color: '#fff', fillColor: MAP_CENTER, fillOpacity: 1, weight: 2 }}>
         <Popup>{city.landmark} · mốc trung tâm</Popup>
@@ -496,16 +543,46 @@ function ClusterMap({ city, rows, clusters }) {
   </>
 }
 
+// Spatial filter: giữ tin có tọa độ hợp lệ rồi lọc theo quận, loại hình và khoảng giá trị;
+// cùng tập kết quả cập nhật bản đồ và biểu đồ phân bố bên cạnh.
 function AttributeExplorer({ city, rows }) {
   const [feature, setFeature] = useState('area_m2')
+  const [districtFilter, setDistrictFilter] = useState('')
+  const [kindFilter, setKindFilter] = useState('')
+  const [minFilter, setMinFilter] = useState('')
+  const [maxFilter, setMaxFilter] = useState('')
   const mapRows = useMemo(() => rows.filter(row =>
     ['street', 'ward'].includes(row.geocode_level) && Number.isFinite(row.latitude) && Number.isFinite(row.longitude),
   ), [rows])
-  const featureRows = useMemo(() => mapRows.filter(row =>
-    feature === 'kind' || Number.isFinite(row[feature]),
-  ), [mapRows, feature])
+  const districts = useMemo(() => [...new Set(mapRows.map(row => row.district).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'vi')), [mapRows])
+  const activeDistrictFilter = districts.includes(districtFilter) ? districtFilter : ''
+  const districtRows = useMemo(() => mapRows.filter(row => !activeDistrictFilter || row.district === activeDistrictFilter), [mapRows, activeDistrictFilter])
+  const kinds = useMemo(() => groupBy(districtRows, 'kind').map(([kind]) => kind).filter(Boolean), [districtRows])
+  const activeKindFilter = kinds.includes(kindFilter) ? kindFilter : ''
+  const minValue = minFilter === '' ? null : Number(minFilter)
+  const maxValue = maxFilter === '' ? null : Number(maxFilter)
+  const featureRows = useMemo(() => districtRows.filter(row => {
+    if (feature === 'kind') return !activeKindFilter || row.kind === activeKindFilter
+    const value = row[feature]
+    return Number.isFinite(value) && (minValue === null || value >= minValue) && (maxValue === null || value <= maxValue)
+  }), [districtRows, feature, activeKindFilter, minValue, maxValue])
+  const filtersActive = Boolean(activeDistrictFilter || activeKindFilter || minFilter !== '' || maxFilter !== '')
+  const resetFilters = () => {
+    setDistrictFilter('')
+    setKindFilter('')
+    setMinFilter('')
+    setMaxFilter('')
+  }
+  const changeFeature = id => {
+    setFeature(id)
+    setKindFilter('')
+    setMinFilter('')
+    setMaxFilter('')
+  }
   const points = useMemo(() => aggregateMapPoints(featureRows), [featureRows])
-  const cells = useMemo(() => feature === 'unit_price' ? gridCells(featureRows) : [], [featureRows, feature])
+  const fallbackPoints = useMemo(() => aggregateMapPoints(districtRows), [districtRows])
+  const cells = useMemo(() => feature === 'unit_price' ? gridCells(featureRows, filtersActive ? 1 : 10) : [], [featureRows, feature, filtersActive])
   const values = feature === 'unit_price' ? cells.map(cell => cell.median)
     : feature === 'kind' ? [] : featureRows.map(row => row[feature]).filter(Number.isFinite)
   const scale = feature === 'kind' ? null : scaleFor(values, feature)
@@ -522,18 +599,48 @@ function AttributeExplorer({ city, rows }) {
     wide>
     <div className="rs-tabs" aria-label="Chọn nội dung bản đồ">
       {Object.entries(MAP_METRICS).map(([id, metric]) =>
-        <button key={id} type="button" aria-pressed={feature === id} onClick={() => setFeature(id)}>{metric.label}</button>,
+        <button key={id} type="button" aria-pressed={feature === id} onClick={() => changeFeature(id)}>{metric.label}</button>,
       )}
     </div>
+    <div className="rs-map-filters" aria-label="Lọc dữ liệu bản đồ">
+      <label>Quận/huyện
+        <select value={activeDistrictFilter} onChange={event => setDistrictFilter(event.target.value)}>
+          <option value="">Tất cả quận/huyện</option>
+          {districts.map(district => <option key={district} value={district}>{district}</option>)}
+        </select>
+      </label>
+      {feature === 'kind' ? <label>Loại hình
+        <select value={activeKindFilter} onChange={event => setKindFilter(event.target.value)}>
+          <option value="">Tất cả loại hình</option>
+          {kinds.map(kind => <option key={kind} value={kind}>{KIND_LABELS[kind] || kind}</option>)}
+        </select>
+      </label> : <div className="rs-map-range">
+        <label>Từ ({MAP_METRICS[feature].unit})
+          <input type="number" min="0" step={feature === 'price_vnd' ? '100000' : 'any'} value={minFilter}
+            placeholder="Không giới hạn" onChange={event => setMinFilter(event.target.value)} />
+        </label>
+        <label>Đến ({MAP_METRICS[feature].unit})
+          <input type="number" min="0" step={feature === 'price_vnd' ? '100000' : 'any'} value={maxFilter}
+            placeholder="Không giới hạn" onChange={event => setMaxFilter(event.target.value)} />
+        </label>
+      </div>}
+      <button type="button" className="rs-map-filter-reset" onClick={resetFilters} disabled={!filtersActive}>Bỏ lọc</button>
+      {feature !== 'kind' && <p className="rs-map-filter-hint">Nhập cùng một giá trị ở hai ô để lọc đúng giá trị đó, ví dụ 20 m².</p>}
+    </div>
+    <p className="rs-note rs-map-result-count">{feature === 'unit_price'
+      ? `Đang hiển thị ${fmt(cells.length)} ô bản đồ từ ${fmt(featureRows.length)} tin phù hợp.`
+      : `Đang hiển thị ${fmt(points.length)} vị trí từ ${fmt(featureRows.length)} tin phù hợp.`}</p>
     <div className="rs-map-analysis-grid">
       <section className="rs-map-analysis-side">
         <h3>{MAP_METRICS[feature].label} trên bản đồ</h3>
-        <AttributeMap city={city} feature={feature} points={points} cells={cells} scale={scale} />
+        <AttributeMap city={city} feature={feature} points={points} cells={cells} fallbackPoints={fallbackPoints}
+          scale={scale} filtersActive={filtersActive} />
         <LegendKey items={[...legend, { color: MAP_CENTER, label: city.landmark + ' · mốc trung tâm', shape: 'dot' }]} />
         <p className="rs-note">{feature === 'unit_price'
-          ? `Ô màu là đơn giá trung vị. Có ${fmt(cells.length)} ô, mỗi ô cần ít nhất 10 tin.`
+          ? `Ô màu là đơn giá trung vị. Có ${fmt(cells.length)} ô${filtersActive ? ', mỗi ô có ít nhất 1 tin sau lọc.' : ', mỗi ô cần ít nhất 10 tin.'}`
           : feature === 'kind' ? `Màu chấm thể hiện loại hình phổ biến nhất, kích thước chấm tăng theo số tin gộp tại điểm. Đang hiển thị ${fmt(points.length)} vị trí từ ${fmt(mappedCount)} tin.`
             : `Màu chấm thể hiện ${MAP_METRICS[feature].label.toLowerCase()}, kích thước chấm tăng theo số tin gộp tại điểm. Đang hiển thị ${fmt(points.length)} vị trí từ ${fmt(mappedCount)} tin.`}</p>
+        {feature !== 'unit_price' && <p className="rs-note">Mỗi chấm là một vị trí đại diện. Khi phóng to, các chấm sẽ tách rõ hơn và tăng nhẹ kích thước; bấm vào chấm để xem thông tin phòng.</p>}
         <p className="rs-note">Tọa độ là điểm đại diện của đường hoặc phường/xã, không phải địa chỉ căn nhà đã xác minh.</p>
       </section>
       <section className="rs-map-analysis-side">
@@ -543,12 +650,14 @@ function AttributeExplorer({ city, rows }) {
           : feature === 'unit_price'
             ? 'Trục ngang là số ô bản đồ. Mỗi thanh biểu thị một khoảng đơn giá.'
             : `Trục ngang là số tin. Khoảng giá trị được chia theo phân vị của mẫu đang xem (${MAP_METRICS[feature].unit}).`}</p>
-        <AttributeDistribution feature={feature} rows={featureRows} cells={cells} />
+        <AttributeDistribution feature={feature} rows={featureRows} cells={cells} filtersActive={filtersActive} />
       </section>
     </div>
   </Panel>
 }
 
+// Pearson/Spearman: mỗi chấm là vị trí tin; đường xanh là hồi quy tuyến tính mô tả xu hướng,
+// không chứng minh khoảng cách là nguyên nhân làm giá thay đổi.
 function Relation({ rows, feature }) {
   const samples = rows.filter(r => Number.isFinite(r[feature]))
   if (samples.length < 3) return <p className="rs-note">Chưa có đủ điểm đã định vị.</p>
@@ -566,10 +675,11 @@ function Relation({ rows, feature }) {
   </ScatterChart></ResponsiveContainer>
 }
 
+// KMeans: phần tổng hợp bản đồ có lớp màu cụm; trang này cũng trình bày các phân tích GIS khác.
 function GIS({ city, rows, results, campuses }) {
   const cluster = results?.clusters
   return <div className="rs-grid">
-    <AttributeExplorer city={city} rows={rows} />
+    <AttributeExplorer key={city.id} city={city} rows={rows} />
     {['university_km', 'center_km'].map(feature => <Panel key={feature} title={label(feature)} note={'Trục ngang là km, trục dọc là ' + UNIT + '. Đường xanh là xu hướng trong mẫu hiển thị.'}>
       <Relation rows={rows} feature={feature} />
     </Panel>)}
@@ -579,6 +689,8 @@ function GIS({ city, rows, results, campuses }) {
       ])} />
       <details><summary>Danh sách {fmt(campuses.length)} cơ sở đại học từ OSM</summary><ul>{campuses.map(name => <li key={name}>{name}</li>)}</ul></details>
     </Panel>
+    {/* //K-MEANS – PHÂN CỤM KHÔNG GIAN... */}
+      {/* Show code 1: Tích hợp bản đồ phân cụm */}
     {cluster && <Panel title="Phân cụm K-means" note={'Chuẩn hóa tọa độ và log đơn giá. Thành phố này chọn k = ' + cluster.k + ' theo silhouette ' + fmt(cluster.silhouette) + '.'} wide>
       <ClusterMap city={city} rows={rows} clusters={cluster} />
       <p className="rs-note">{cluster.trials.map(t => 'k=' + t.k + ' (' + fmt(t.silhouette) + ')').join(' · ')}</p>
@@ -659,6 +771,7 @@ function Predictor({ city, districts, kinds, defaultDistrict }) {
 function ShapSummaryPlot({ summary }) {
   const features = summary?.features || []
   if (!features.length) return <p className="rs-note">Chưa có dữ liệu SHAP tổng hợp.</p>
+  const impactPercent = value => Math.expm1(value) * 100
   const width = 900
   const left = 230
   const right = 28
@@ -666,14 +779,14 @@ function ShapSummaryPlot({ summary }) {
   const row = 38
   const height = top + features.length * row + 58
   const plotWidth = width - left - right
-  const max = Math.max(0.001, ...features.flatMap(feature => feature.points.map(point => Math.abs(point.impact))))
+  const max = Math.max(0.001, ...features.flatMap(feature => feature.points.map(point => Math.abs(impactPercent(point.impact)))))
   const x = value => left + ((value + max) / (2 * max)) * plotWidth
   const ticks = [-1, -0.5, 0, 0.5, 1]
   return <>
     <svg viewBox={`0 0 ${width} ${height}`} className="rs-shap-summary" role="img" aria-label="Biểu đồ SHAP tổng hợp của mô hình kết hợp">
       {ticks.map(tick => <g key={tick}>
         <line x1={x(tick * max)} x2={x(tick * max)} y1={top - 10} y2={height - 48} stroke={tick === 0 ? '#64748b' : '#e2e8f0'} strokeDasharray={tick === 0 ? undefined : '3 4'} />
-        <text x={x(tick * max)} y={height - 30} textAnchor="middle" fontSize="11" fill="#52616c">{fmt(tick * max)}</text>
+        <text x={x(tick * max)} y={height - 30} textAnchor="middle" fontSize="11" fill="#52616c">{fmt(tick * max)}%</text>
       </g>)}
       {features.map((feature, featureIndex) => {
         const centerY = top + featureIndex * row + row / 2
@@ -682,18 +795,19 @@ function ShapSummaryPlot({ summary }) {
           {feature.points.map((point, pointIndex) => {
             const jitter = ((pointIndex * 17 + featureIndex * 11) % 17) - 8
             const positive = point.impact >= 0
-            return <circle key={`${feature.feature}-${pointIndex}`} cx={x(point.impact)} cy={centerY + jitter} r="2.6" fill={positive ? '#c64d3b' : '#2869a5'} fillOpacity=".56">
-              <title>{`${label(feature.feature)} · giá trị: ${point.value ?? 'thiếu dữ liệu'} · SHAP log đơn giá: ${fmt(point.impact)}`}</title>
+            const relativeImpact = impactPercent(point.impact)
+            return <circle key={`${feature.feature}-${pointIndex}`} cx={x(relativeImpact)} cy={centerY + jitter} r="2.6" fill={positive ? '#c64d3b' : '#2869a5'} fillOpacity=".56">
+              <title>{`${label(feature.feature)} · giá trị: ${point.value ?? 'thiếu dữ liệu'} · tác động ước tính: ${relativeImpact > 0 ? '+' : ''}${fmt(relativeImpact)}%`}</title>
             </circle>
           })}
         </g>
       })}
-      <text x={left + plotWidth / 2} y={height - 8} textAnchor="middle" fontSize="12" fill="#52616c">Đóng góp SHAP trên log đơn giá · âm: giảm dự báo · dương: tăng dự báo</text>
+      <text x={left + plotWidth / 2} y={height - 8} textAnchor="middle" fontSize="12" fill="#52616c">Mức tác động ước tính lên đơn giá (%) · trái: giảm · phải: tăng</text>
     </svg>
-    <p className="rs-note">Mỗi chấm là một tin trong tập kiểm thử. Các yếu tố được xếp theo mức ảnh hưởng SHAP tuyệt đối trung bình.</p>
+    <p className="rs-chart-hint">Mỗi chấm là một tin mẫu. Chấm càng xa vạch 0 thì yếu tố càng tác động mạnh đến dự đoán của tin đó. Các yếu tố được xếp từ ảnh hưởng thường lớn đến nhỏ.</p>
     <LegendKey items={[
-      { color: '#2869a5', label: 'Yếu tố làm giảm giá dự báo' },
-      { color: '#c64d3b', label: 'Yếu tố làm tăng giá dự báo' },
+      { color: '#2869a5', label: 'Làm giá dự đoán thấp hơn mốc tham chiếu' },
+      { color: '#c64d3b', label: 'Làm giá dự đoán cao hơn mốc tham chiếu' },
     ]} />
   </>
 }
@@ -702,6 +816,23 @@ function Models({ city, districts, results, kinds, defaultDistrict }) {
   const [chart, setChart] = useState('actual')
   const display = chart === 'actual' ? 'actual' : 'residual'
   const stacking = results?.all_metrics.find(row => row.model === 'Stacking')
+  const modelMetrics = results?.metrics.filter(row => REQUIRED_PRICE_MODELS.has(row.model)) || []
+  const cvMetrics = results?.cv_metrics || []
+  const cvSummaryRows = [...REQUIRED_PRICE_MODELS].filter(model => cvMetrics.some(row => row.model === model)).map(model => {
+    const rows = cvMetrics.filter(row => row.model === model)
+    const summary = key => {
+      const values = rows.map(row => row[key]).filter(Number.isFinite)
+      if (!values.length) return '—'
+      const average = values.reduce((sum, value) => sum + value, 0) / values.length
+      const deviation = Math.sqrt(values.reduce((sum, value) => sum + (value - average) ** 2, 0) / values.length)
+      return `${fmt(average)} ± ${fmt(deviation)}`
+    }
+    return [MODEL_NAMES[model] || model, summary('mae'), summary('rmse'), summary('r2')]
+  })
+  const cvDetailRows = [...cvMetrics]
+    .sort((a, b) => a.fold - b.fold || [...REQUIRED_PRICE_MODELS].indexOf(a.model) - [...REQUIRED_PRICE_MODELS].indexOf(b.model))
+    .map(row => [row.fold, MODEL_NAMES[row.model] || row.model, fmt(row.n), fmt(row.mae), fmt(row.rmse), fmt(row.r2)])
+  const spatialMetrics = results?.spatial_comparison?.metrics.filter(row => REQUIRED_PRICE_MODELS.has(row.model) || row.model === 'GWR') || []
   const predictionValues = (results?.predictions || []).flatMap(row => [row.actual, row.prediction]).filter(Number.isFinite)
   const predictionMin = predictionValues.length ? Math.min(...predictionValues) : 0
   const predictionMax = predictionValues.length ? Math.max(...predictionValues) : 1
@@ -709,29 +840,41 @@ function Models({ city, districts, results, kinds, defaultDistrict }) {
     <Predictor city={city} districts={districts} kinds={kinds} defaultDistrict={defaultDistrict} />
     {results && <>
       <Panel title="Mô hình nào dự đoán sát giá hơn?" note={fmt(results.predictions.length) + ' tin kiểm thử tại ' + city.label + ' — các tin này không được dùng để huấn luyện.'}>
-        <Table headers={['Mô hình', 'MAE · sai số TB', 'RMSE · nhạy với sai số lớn', 'R² · mức giải thích']} rows={results.metrics.map(r => [MODEL_NAMES[r.model] || r.model, fmt(r.mae), fmt(r.rmse), fmt(r.r2)])} />
+        <Table headers={['Mô hình', 'MAE · sai số TB', 'RMSE · nhạy với sai số lớn', 'R² · mức giải thích']} rows={modelMetrics.map(r => [MODEL_NAMES[r.model] || r.model, fmt(r.mae), fmt(r.rmse), fmt(r.r2)])} />
         <p className="rs-note">MAE và RMSE có đơn vị {UNIT}; hai số này càng thấp càng tốt. R² gần 1 là giải thích biến động tốt; R² gần 0 tương đương đoán theo trung bình, còn số âm kém hơn mốc đó.</p>
         <p className="rs-note">Trên toàn bộ 1.000 tin kiểm thử, mô hình kết hợp có MAE {fmt(stacking?.mae)} {UNIT}. Với phòng 35 m², mức lệch tuyệt đối trung bình tương đương khoảng {fmt((stacking?.mae || 0) * 35)} nghìn đồng/tháng.</p>
-        <p className="rs-note">Chọn tham số và huấn luyện mô hình kết hợp bằng kiểm định chéo 5 phần theo nhóm vị trí. Bộ 1.000 tin kiểm thử được giữ riêng để đánh giá cuối cùng.</p>
+        <p className="rs-note">Stacking dùng 5 phần theo nhóm vị trí để tạo dữ liệu huấn luyện cho bước kết hợp các mô hình. Bộ 1.000 tin kiểm thử được giữ riêng để đánh giá cuối cùng.</p>
+      </Panel>
+      <Panel title="Kiểm định chéo 5 phần theo vị trí" note={`Mỗi lượt giữ lại một phần các khu vực để kiểm tra. Bảng tổng hợp là trung bình ± độ lệch chuẩn qua ${fmt(results.cv_folds)} lượt tại ${city.label}.`} wide>
+        <Table headers={['Mô hình', `MAE · ${UNIT}`, `RMSE · ${UNIT}`, 'R²']} rows={cvSummaryRows} />
+        <p className="rs-note">MAE và RMSE càng thấp thì sai số càng nhỏ; R² càng cao thì mô hình giải thích biến động giá càng tốt. “±” cho biết kết quả dao động thế nào giữa các lượt.</p>
+        <details className="rs-method">
+          <summary>Xem điểm số từng lượt kiểm định</summary>
+          <Table headers={['Lượt', 'Mô hình', 'Số tin kiểm tra', `MAE · ${UNIT}`, `RMSE · ${UNIT}`, 'R²']} rows={cvDetailRows} />
+        </details>
+        <p className="rs-note">Các tin cùng khu vực được giữ chung một lượt để hạn chế việc mô hình vừa học vừa kiểm tra trên những địa điểm gần như trùng nhau. Đây là kết quả kiểm định trong tập huấn luyện; bảng phía trên vẫn là đánh giá cuối cùng trên 1.000 tin chưa dùng để huấn luyện.</p>
       </Panel>
       {results.spatial_comparison && <Panel title="Đối chiếu với hồi quy có trọng số địa lý (GWR)" note={`So sánh công bằng trên cùng ${fmt(results.spatial_comparison.n)} tin kiểm thử có vị trí đến cấp đường hoặc phường/xã. GWR dùng ${fmt(results.gwr?.bandwidth_neighbors)} vị trí lân cận, chọn bằng kiểm định chéo ${fmt(results.gwr?.cv_folds)} phần.`}>
-        <Table headers={['Mô hình', 'Số tin so sánh', 'MAE', 'RMSE', 'R²']} rows={results.spatial_comparison.metrics.map(row => [MODEL_NAMES[row.model] || row.model, fmt(row.n), fmt(row.mae), fmt(row.rmse), fmt(row.r2)])} />
-        <p className="rs-note">GWR chỉ dùng mẫu có tọa độ đường/phường để tránh coi tọa độ đại diện cấp quận là vị trí chính xác. Các mô hình trong bảng được tính lại trên đúng tập con này.</p>
+        <Table headers={['Mô hình', 'Số tin so sánh', 'MAE', 'RMSE', 'R²']} rows={spatialMetrics.map(row => [MODEL_NAMES[row.model] || row.model, fmt(row.n), fmt(row.mae), fmt(row.rmse), fmt(row.r2)])} />
+        <p className="rs-note">Bảng chỉ gồm ba mô hình thành phần, Stacking và GWR. GWR chỉ dùng mẫu có tọa độ đường/phường để tránh coi tọa độ đại diện cấp quận là vị trí chính xác.</p>
       </Panel>}
-      <Panel title="So sánh dự báo với giá trong tin" note={'Đơn vị ' + UNIT + '. Mỗi chấm là một tin kiểm thử tại ' + city.label + '. Đường chéo biểu thị dự báo trùng giá trong tin.'}>
+      <Panel title="Giá dự đoán có gần với giá ghi trong tin không?" note={`Mỗi chấm là một tin dùng để kiểm tra mô hình tại ${city.label}. Chấm càng gần đường chéo thì dự đoán càng sát giá trong tin. Đơn vị: ${UNIT}.`}>
         <div className="rs-tabs">
-          <button type="button" aria-pressed={chart === 'actual'} onClick={() => setChart('actual')}>Giá dự báo và giá trong tin</button>
-          <button type="button" aria-pressed={chart === 'residual'} onClick={() => setChart('residual')}>Sai số dự báo</button>
+          <button type="button" aria-pressed={chart === 'actual'} onClick={() => setChart('actual')}>So sánh hai mức giá</button>
+          <button type="button" aria-pressed={chart === 'residual'} onClick={() => setChart('residual')}>Xem mức chênh lệch</button>
         </div>
+        <p className="rs-chart-hint">{chart === 'actual'
+          ? 'Trục ngang: giá ghi trong tin · Trục dọc: giá mô hình dự đoán.'
+          : 'Trục ngang: giá mô hình dự đoán · Trục dọc: mức chênh (dự đoán − giá trong tin). Trên 0: dự đoán cao hơn; dưới 0: dự đoán thấp hơn.'}</p>
         <ResponsiveContainer width="100%" height={240}><ScatterChart>
           <CartesianGrid stroke="#e4ece8" />
           <XAxis type="number" dataKey={chart === 'actual' ? 'actual' : 'prediction'}
             domain={chart === 'actual' ? [predictionMin, predictionMax] : ['auto', 'auto']}
-            name={chart === 'actual' ? 'Giá trong tin' : 'Dự báo'} />
+            name={chart === 'actual' ? 'Giá trong tin' : 'Giá dự đoán'} />
           <YAxis type="number" dataKey={chart === 'actual' ? 'prediction' : display}
             domain={chart === 'actual' ? [predictionMin, predictionMax] : ['auto', 'auto']}
-            name={chart === 'actual' ? 'Giá dự báo' : 'Phần dư'} />
-          <Tooltip formatter={v => fmt(v)} />
+            name={chart === 'actual' ? 'Giá dự đoán' : 'Mức chênh'} />
+          <Tooltip formatter={value => `${fmt(Number(value))} ${UNIT}`} />
           {chart === 'residual' && <ReferenceLine y={0} stroke={BLUE} />}
           {chart === 'actual' && <Scatter name="Dự báo trùng giá trong tin"
             data={[{ actual: predictionMin, prediction: predictionMin }, { actual: predictionMax, prediction: predictionMax }]}
@@ -741,34 +884,84 @@ function Models({ city, districts, results, kinds, defaultDistrict }) {
         </ScatterChart></ResponsiveContainer>
         <LegendKey items={chart === 'actual' ? [
           { color: GREEN, label: 'Một chấm: một tin kiểm thử', shape: 'dot' },
-          { color: '#64748b', label: 'Đường chéo: dự báo trùng giá ghi trong tin', shape: 'line' },
+          { color: '#64748b', label: 'Đường tham chiếu: dự đoán trùng giá ghi trong tin', shape: 'line' },
         ] : [
           { color: GREEN, label: 'Một chấm: một tin kiểm thử', shape: 'dot' },
-          { color: BLUE, label: 'Đường 0: dự báo đúng; trên/dưới là sai số dương/âm', shape: 'line' },
+          { color: BLUE, label: 'Đường 0: dự đoán đúng bằng giá ghi trong tin', shape: 'line' },
         ]} />
       </Panel>
-      {results.shap_summary && <Panel title="SHAP tổng hợp: yếu tố nào thường làm giá tăng hoặc giảm?" note={`${results.shap_summary.method} · ${fmt(results.shap_summary.shown_samples)} tin đại diện từ ${fmt(results.shap_summary.test_samples)} tin kiểm thử tại ${city.label}.`} wide>
+      {results.shap_summary && <Panel title="Vì sao mô hình dự đoán mức giá này?" note={`Biểu đồ tóm tắt ${fmt(results.shap_summary.shown_samples)} tin mẫu trong ${fmt(results.shap_summary.test_samples)} tin kiểm tra tại ${city.label}.`} wide>
         <ShapSummaryPlot summary={results.shap_summary} />
-      </Panel>}
-      <Panel title="Hồi quy tuyến tính (OLS): kiểm tra mối liên hệ" note={'Phân tích này giúp diễn giải xu hướng khi giữ các yếu tố khác cố định; không phải mô hình dự đoán chính. R² hiệu chỉnh = ' + fmt(results.ols.adjusted_r2) + '. Kiểm định Breusch–Pagan về độ phân tán sai số có p = ' + pValue(results.ols.breusch_pagan_p) + '; sai số chuẩn dùng ' + results.ols.se + '.'} wide>
-        <Table headers={['Yếu tố', 'Hệ số ước tính', 'Khoảng tin cậy 95%', 'Thay đổi mỗi km (%)', 'VIF · trùng lặp thông tin']} rows={results.ols.coefficients.map(r => [
-          label(r.term), fmt(r.estimate), fmt(r.low) + ' đến ' + fmt(r.high), fmt(r.percent_per_km), fmt(results.ols.vif.find(v => v.term === r.term)?.vif),
-        ])} />
-        <p className="rs-note">Hệ số dương cho thấy yếu tố đi cùng đơn giá cao hơn trong mô hình; hệ số âm đi cùng đơn giá thấp hơn. Khoảng tin cậy rộng hoặc chứa 0 thì cần thận trọng khi kết luận.</p>
-      </Panel>
-      <Panel title="Yếu tố nào ảnh hưởng đến độ chính xác?" note="Hệ thống xáo trộn từng yếu tố trên tập kiểm thử. MAE tăng nghĩa là dự báo sai hơn khi mất thông tin đó.">
-        <Table headers={['Yếu tố', 'Mức thay đổi sai số MAE']} rows={results.importance.slice(0, 6).map(r => [label(r.feature), fmt(r.delta_mae)])} />
-        <p className="rs-note">Thử nghiệm riêng với tiện ích trên cây quyết định: MAE là {fmt(results.ablation.mae_without_amenities)} khi bỏ thông tin tiện ích và {fmt(results.ablation.mae_with_amenities)} khi có thông tin này.</p>
-        <details><summary>Xem sai số theo quận, loại hình và cấp định vị</summary>
-          {Object.entries(results.errors).map(([group, items]) => <Table key={group} headers={[{ district: 'Quận/huyện', kind: 'Loại hình', geocode_level: 'Cấp định vị' }[group], 'Số mẫu', 'MAE']}
-            rows={items.map(r => [(kinds[r.group] || LOCATION[r.group] || r.group), fmt(r.n), fmt(r.mae)])} />)}
+        <details className="rs-method">
+          <summary>Cách phân tích (dành cho phần thuyết trình)</summary>
+          <p>Nhóm dùng SHAP (TreeSHAP) để chia mức thay đổi giá dự đoán cho từng yếu tố trong mô hình kết hợp Stacking. Phần trăm trên biểu đồ là mức tác động ước tính so với mốc tham chiếu của mô hình; các phần trăm không cộng trực tiếp thành tổng giá.</p>
+          <p className="rs-note">Biểu đồ lấy {fmt(results.shap_summary.shown_samples)} tin đại diện để dễ quan sát. Mô hình được đánh giá trên toàn bộ {fmt(results.shap_summary.test_samples)} tin kiểm tra. SHAP giải thích cách mô hình đưa ra dự đoán, không chứng minh yếu tố đó là nguyên nhân thực tế làm giá thay đổi.</p>
         </details>
-      </Panel>
-      <Panel title="Các tin có đặc điểm khác biệt" note={'Isolation Forest đánh dấu ' + fmt(results.anomalies.flagged) + ' trong ' + fmt(results.anomalies.n) + ' tin kiểm thử, đồng thời đã loại ' + fmt(results.anomaly_filter?.removed) + ' tin bất thường khỏi tập huấn luyện giá. Đây là gợi ý để xem lại, không khẳng định tin sai.'}>
-        <Table headers={['Mã mẫu', 'Quận/huyện', 'Đơn giá', 'Điểm']} rows={results.anomalies.examples.map(r => [r.id, r.district, fmt(r.unit_price), fmt(r.score)])} />
-      </Panel>
+      </Panel>}
     </>}
   </div>
+}
+
+function PriceAnomaliesView({ cityId, city, rows, response, page, onPage, onRetry }) {
+  if (response.cityId !== cityId) {
+    return <Panel title="Phòng có giá khác biệt" note={`Đang chấm điểm các tin lịch sử tại ${city.label} bằng Isolation Forest.`} wide>
+      <p role="status">Đang phân tích tin đăng…</p>
+    </Panel>
+  }
+  if (response.error) {
+    return <Panel title="Phòng có giá khác biệt" wide>
+      <p role="alert">{response.error}</p><button type="button" onClick={onRetry}>Thử lại</button>
+    </Panel>
+  }
+
+  const includedIds = new Set(rows.map(row => row.id))
+  const flagged = (response.data?.data || []).filter(row => includedIds.has(row.id))
+  const pageSize = 20
+  const pages = Math.max(1, Math.ceil(flagged.length / pageSize))
+  const visible = flagged.slice((page - 1) * pageSize, page * pageSize)
+  const tableRows = visible.map(row => {
+    const deviation = row.deviation_percent
+    const direction = deviation >= 0 ? 'cao hơn' : 'thấp hơn'
+    const reason = `Đơn giá ${direction} trung vị quận/huyện ${fmt(Math.abs(deviation))}%; tổ hợp đơn giá, diện tích và độ lệch khu vực có điểm bất thường ${fmt(row.score)}.`
+    return [
+      row.id,
+      `${kindLabel(row.kind)} · ${row.district}`,
+      `${money.format(row.price_vnd)} đ/tháng`,
+      `${fmt(row.area_m2)} m²`,
+      `${fmt(row.unit_price)} ${UNIT}`,
+      `${fmt(row.district_reference)} ${UNIT}`,
+      `${deviation > 0 ? '+' : ''}${fmt(deviation)}%`,
+      fmt(row.score),
+      reason,
+    ]
+  })
+
+  return <Panel title={`Phòng có giá khác biệt tại ${city.label}`}
+    note="Dữ liệu lịch sử từ bộ 5.000 tin thuê (2015–2022), được chấm điểm bằng mô hình Isolation Forest đã huấn luyện. Đây không phải danh sách tin đăng mới theo thời gian thực."
+    wide>
+    <dl className="rs-stats">
+      <div><dt>Số tin được chấm điểm</dt><dd>{fmt(response.data.total_evaluated)}</dd></div>
+      <div><dt>Bị thuật toán gắn cờ tại thành phố</dt><dd>{fmt(response.data.flagged)}</dd></div>
+      <div><dt>Khớp bộ lọc hiện tại</dt><dd>{fmt(flagged.length)}</dd></div>
+    </dl>
+    <div className="rs-prediction">
+      <strong>Vì sao những tin này bị đánh dấu?</strong>
+      <p>Isolation Forest không cần nhãn “tin sai”. Mô hình cô lập từng tin dựa trên tổ hợp log đơn giá/m², log diện tích và log tỷ lệ đơn giá so với trung vị quận/huyện. Điểm dưới {fmt(response.data.threshold)} được gắn cờ; điểm càng thấp thì tổ hợp càng ít gặp.</p>
+      <p className="rs-note">Cột “Lệch trung vị” cho biết đơn giá cao hoặc thấp hơn mốc quận/huyện bao nhiêu phần trăm. Đây là dấu hiệu giúp đọc kết quả, không phải kết luận nguyên nhân hay bằng chứng tin sai.</p>
+    </div>
+    <Table headers={['Mã mẫu', 'Loại hình · khu vực', 'Giá thuê tháng', 'Diện tích', 'Đơn giá/m²', 'Trung vị khu vực', 'Lệch trung vị', 'Điểm IF', 'Lý do gắn cờ']}
+      rows={tableRows} />
+    {!flagged.length && <p className="rs-note">Không có tin bị gắn cờ khớp bộ lọc đang chọn.</p>}
+    {flagged.length > pageSize && <div className="rs-pagination">
+      <button type="button" disabled={page <= 1} onClick={() => onPage(page - 1)}>Trang trước</button>
+      <span>Trang {page}/{pages}</span>
+      <button type="button" disabled={page >= pages} onClick={() => onPage(page + 1)}>Trang sau</button>
+    </div>}
+  </Panel>
+}
+
+function kindLabel(kind) {
+  return ({ room: 'Phòng trọ', apartment: 'Căn hộ', house: 'Nhà nguyên căn', other: 'Loại hình khác' })[kind] || kind
 }
 
 function Listings({ rows, kinds, page, onPage }) {
@@ -797,6 +990,8 @@ export default function RentalStudy() {
   const [results, setResults] = useState(null)
   const [error, setError] = useState('')
   const [resultError, setResultError] = useState('')
+  const [anomalyState, setAnomalyState] = useState({ cityId: null, data: null, error: '' })
+  const [anomalyPage, setAnomalyPage] = useState(1)
   const [revision, setRevision] = useState(0)
   const cached = useRef(new Map())
   useEffect(() => {
@@ -818,6 +1013,16 @@ export default function RentalStudy() {
     load('/cities/' + cityId + '/results', setResults, setResultError)
     return () => request.abort()
   }, [cityId, revision])
+  useEffect(() => {
+    if (view !== 'anomalies') return
+    const request = new AbortController()
+    get('/cities/' + cityId + '/price-anomalies', { signal: request.signal })
+      .then(data => setAnomalyState({ cityId, data, error: '' }))
+      .catch(e => {
+        if (e.name !== 'AbortError') setAnomalyState({ cityId, data: null, error: e.message })
+      })
+    return () => request.abort()
+  }, [cityId, view, revision])
   const rows = useMemo(() => (data?.rows || []).filter(r => (!district || r.district === district) && (!kind || r.kind === kind) && (
     !price || (price === 'under3' && r.price_vnd < 3_000_000) || (price === 'from3to7' && r.price_vnd >= 3_000_000 && r.price_vnd <= 7_000_000)
     || (price === 'over7' && r.price_vnd > 7_000_000)
@@ -825,13 +1030,13 @@ export default function RentalStudy() {
   const city = meta?.cities.find(item => item.id === cityId)
   function switchCity(id) {
     if (id === cityId) return
-    setData(null); setResults(null); setDistrict(''); setPage(1); setError(''); setResultError(''); setCityId(id)
+    setData(null); setResults(null); setDistrict(''); setPage(1); setAnomalyPage(1); setError(''); setResultError(''); setCityId(id)
   }
   function retry() {
     cached.current.clear(); setError(''); setResultError(''); setRevision(current => current + 1)
   }
   function filter(set) {
-    return event => { set(event.target.value); setPage(1) }
+    return event => { set(event.target.value); setPage(1); setAnomalyPage(1) }
   }
   return <section className="rental-study" aria-labelledby="rs-heading">
     {meta && city && <>
@@ -860,6 +1065,8 @@ export default function RentalStudy() {
       {view === 'overview' && <Overview rows={rows} city={city} meta={meta} />}
       {view === 'districts' && <Districts rows={rows} />}
       {view === 'market' && <Market rows={rows} kinds={meta.kinds} results={results} />}
+      {view === 'anomalies' && <PriceAnomaliesView key={cityId} cityId={cityId} city={city} rows={rows}
+        response={anomalyState} page={anomalyPage} onPage={setAnomalyPage} onRetry={retry} />}
       {view === 'gis' && <GIS key={cityId} city={city} rows={rows} campuses={data.campuses} results={results} />}
       {view === 'models' && <Models key={cityId} city={city} districts={data.districts} kinds={meta.kinds} results={results} defaultDistrict={district} />}
       {view === 'listings' && <Listings rows={rows} kinds={meta.kinds} page={page} onPage={setPage} />}

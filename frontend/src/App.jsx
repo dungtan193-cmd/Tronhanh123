@@ -4,8 +4,17 @@ import BanDoChonViTri from "./components/BanDoChonViTri";
 import GISAnalysis from './pages/GISAnalysis'
 
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { MapContainer, TileLayer, Marker, Popup, Circle, CircleMarker, useMap, useMapEvents } from 'react-leaflet'
+//Khai báo thư viện — dòng 7–9
+//maplayer
+//Show code 1: Nhập thư viện
+import { MapContainer, TileLayer, Marker, Popup, Circle,
+  CircleMarker, useMap, useMapEvents } from 'react-leaflet'
 import L from 'leaflet'
+//Các thành phần liên quan trực tiếp đến Map Layer:
+//- MapContainer: Khởi tạo bản đồ để chứa các lớp dữ liệu.
+// TileLayer: Tải và hiển thị lớp bản đồ nền.
+// L: Cho phép sử dụng các chức năng của Leaflet.
+// leaflet.css: Định dạng giao diện bản đồ.
 import 'leaflet/dist/leaflet.css'
 import './App.css'
 import './RentalDirectory.css'
@@ -35,9 +44,20 @@ const CAC_THANH_PHO_THEO_LUA_CHON = {
 }
 const LOAI_HINH_CHO_THUE = { room: 'Phòng trọ', apartment: 'Căn hộ', house: 'Nhà nguyên căn', other: 'Nhà cho thuê' }
 const MA_TIN_THAM_KHAO = /^(hn|hcm|dn)-\d{5}$/
+// khai báo bán kính
+// Radius search: bán kính lọc 5.000 mét đường chim bay quanh điểm người dùng chọn.
+// bước 1 khai báo hằng số bán kính và thời gian quét tiện ích.
 const BAN_KINH_LOC_M = 5000
 const THOI_GIAN_QUET_MS = 30_000
+//khai báo bản đồ
+// maplayer: tích hợp ảnh bản đồ nền Esri vào Leaflet; Leaflet điền mức zoom và chỉ số ô.
+//Show code 2: Nguồn bản đồ
 const ESRI_TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}'
+//const: Khai báo biến không được gán lại.
+// ESRI_TILES: Biến chứa đường dẫn tải bản đồ.
+// z: Mức thu phóng.
+// y: Hàng của ô ảnh.
+// x: Cột của ô ảnh.
 const ESRI_ATTRIBUTION = 'Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, OpenStreetMap contributors, and the GIS user community'
 
 const MUC_GIA = [
@@ -52,6 +72,10 @@ const MUC_DIEN_TICH = [
 const DINH_DANG_SO = new Intl.NumberFormat('vi-VN')
 const duongDanPhong = (id) => MA_TIN_THAM_KHAO.test(id) ? `/phong-tham-khao/${id}` : `/phong/${id}`
 const duongDanThanhPho = (city, query = {}) => `/?${new URLSearchParams({ city, ...query })}`
+const chuanHoaTimKiemGIS = (value) => (value || '')
+  .replace(/[đĐ]/g, character => character === 'đ' ? 'd' : 'D')
+  .normalize('NFD').replace(/\p{M}/gu, '')
+  .toLocaleLowerCase('vi').replace(/[^a-z0-9]+/g, ' ').trim()
 const chuanHoaTimKiem = (value) => (value || '').normalize('NFD').replace(/\p{M}/gu, '')
   .toLocaleLowerCase('vi').replaceAll('đ', 'd').replace(/[^a-z0-9]+/g, ' ').trim()
 const FORM_TIN_DANG_TRONG = {
@@ -71,7 +95,8 @@ function SuKienChonViTri({ onChange }) {
   useMapEvents({ click(event) { onChange(event.latlng.lat, event.latlng.lng) } })
   return null
 }
-
+//Point Visualization – Định vị và ghim phòng trọ
+//Show code 1: Kiểm tra tọa độ
 const coToaDoHopLe = (phong) => {
   if (phong.latitude === null || phong.latitude === undefined || phong.latitude === '' ||
       phong.longitude === null || phong.longitude === undefined || phong.longitude === '') return false
@@ -79,7 +104,13 @@ const coToaDoHopLe = (phong) => {
   const lng = Number(phong.longitude)
   return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
 }
-
+//coToaDoHopLe: Hàm kiểm tra tọa độ phòng.
+// null, undefined, '': Các trường hợp không có dữ liệu.
+// return false: Trả về tọa độ không hợp lệ.
+// Number(): Chuyển sang kiểu số.
+// Number.isFinite(): Kiểm tra số hữu hạn.
+// Math.abs(): Tính giá trị tuyệt đối.
+// &&: Yêu cầu tất cả điều kiện đều đúng.
 function thanhPhoTinDang(phong) {
   const diaChi = chuanHoaTimKiem(phong.address).replace(/\s+viet nam$/, '')
   if (/\b(?:ho chi minh|hcm|sai gon)$/.test(diaChi)) return 'hcm'
@@ -121,6 +152,7 @@ function BanDoChonViTriCu({ latitude, longitude, onChange }) {
       </p>
       <MapContainer key={hasPosition ? 'selected' : 'empty'} center={position || HA_NOI}
         zoom={hasPosition ? 15 : 11} scrollWheelZoom style={{ height: 300, width: '100%', borderRadius: 10, zIndex: 0 }}>
+
         <TileLayer attribution={ESRI_ATTRIBUTION} url={ESRI_TILES} maxZoom={19} />
         <SuKienChonViTri onChange={onChange} />
         {position && <Marker position={position} icon={GHIM} draggable
@@ -237,6 +269,7 @@ const tenPOIGIS = (poi) => {
   return ten || `${(NHAN_POI_GIS[poi.category] || '📌 Tiện ích').replace(/^[^\p{L}\p{N}]+/u, '')} (chưa có tên)`
 }
 
+// POI visualization: lấy tiện ích OSM/PostGIS quanh phòng để hiển thị trên bản đồ chi tiết.
 function TienIchGIS({ phong }) {
   const [tomTat, setTomTat] = useState(null)
   const [diemGan, setDiemGan] = useState([])
@@ -244,36 +277,37 @@ function TienIchGIS({ phong }) {
   const [loi, setLoi] = useState('')
   
   // BUOC_100_ISOCHRONE
-  const [isoMinutes, setIsoMinutes] = useState(0)
+  const [isoMinutes, setIsoMinutes] = useState([5, 10, 15])
   const [isoData, setIsoData] = useState(null)
   const [isoLoading, setIsoLoading] = useState(false)
   const [isoError, setIsoError] = useState('')
 
   useEffect(() => {
-    setIsoMinutes(0)
+    setIsoMinutes([5, 10, 15])
     setIsoData(null)
     setIsoError('')
     setIsoLoading(false)
   }, [phong.id, phong.latitude, phong.longitude])
 
   useEffect(() => {
-    if (!isoMinutes || isoData) return
-    if (phong.historic_rental) return
+    if (!isoMinutes.length || isoData) return
 
     const controller = new AbortController()
 
     setIsoLoading(true)
     setIsoError('')
 
+    const endpoint = phong.historic_rental ? 'references' : 'rooms'
     fetch(
-      `${API}/api/isochrone/rooms/${phong.id}`,
+      `${API}/api/isochrone/${endpoint}/${phong.id}`,
       { signal: controller.signal }
     )
-      .then(response => {
+      .then(async response => {
+        const payload = await response.json()
         if (!response.ok) {
-          throw new Error('Isochrone API error')
+          throw new Error(payload.detail || 'Không tải được vùng tiếp cận.')
         }
-        return response.json()
+        return payload
       })
       .then(result => {
         if (!controller.signal.aborted) {
@@ -282,9 +316,7 @@ function TienIchGIS({ phong }) {
       })
       .catch(error => {
         if (!controller.signal.aborted) {
-          setIsoError(
-            'Kh\u00f4ng t\u1ea3i \u0111\u01b0\u1ee3c v\u00f9ng ti\u1ebfp c\u1eadn.'
-          )
+          setIsoError(error.message || 'Không tải được vùng tiếp cận.')
         }
       })
       .finally(() => {
@@ -303,8 +335,8 @@ function TienIchGIS({ phong }) {
     phong.longitude
   ])
 
-  const isoFeature = isoData?.features?.find(
-    item => item.properties.minutes === isoMinutes
+  const isoFeatures = (isoData?.features || []).filter(
+    item => isoMinutes.includes(Number(item.properties.minutes))
   )
 
   const isoControls = (
@@ -314,9 +346,10 @@ function TienIchGIS({ phong }) {
       border: '1px solid #d1d5db',
       borderRadius: 10
     }}>
-      <strong>
-        {'V\u00f9ng ti\u1ebfp c\u1eadn khi \u0111i b\u1ed9'}
-      </strong>
+      <strong>Vùng tiếp cận khi đi bộ</strong>
+      <p style={{ margin: '6px 0 0', color: '#64748b', fontSize: 13 }}>
+        Bật từng lớp 5, 10 hoặc 15 phút; có thể bật cả ba để so sánh vùng đi bộ.
+      </p>
 
       <div style={{
         display: 'flex',
@@ -324,62 +357,62 @@ function TienIchGIS({ phong }) {
         gap: 8,
         marginTop: 10
       }}>
-        {[0, 5, 10, 15].map(minutes => (
+        {[5, 10, 15].map(minutes => (
           <button
             key={minutes}
             type="button"
-            onClick={() => {
-              setIsoMinutes(minutes)
-              if (!minutes) setIsoLoading(false)
-            }}
+            aria-pressed={isoMinutes.includes(minutes)}
+            onClick={() => setIsoMinutes(current => current.includes(minutes)
+              ? current.filter(value => value !== minutes)
+              : [...current, minutes].sort((a, b) => a - b))}
             style={{
               padding: '8px 14px',
               borderRadius: 8,
               cursor: 'pointer',
               border: '1px solid #d1d5db',
-              background: isoMinutes === minutes
-                ? '#1e40af'
+              background: isoMinutes.includes(minutes)
+                ? ({ 5: '#16a34a', 10: '#2563eb', 15: '#ca8a04' }[minutes])
                 : '#ffffff',
-              color: isoMinutes === minutes
-                ? '#ffffff'
-                : '#111827'
+              color: isoMinutes.includes(minutes) ? '#ffffff' : '#111827'
             }}
           >
-            {minutes
-              ? `${minutes} ph\u00fat`
-              : 'T\u1eaft'}
+            {minutes} phút
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setIsoMinutes([])}
+          disabled={!isoMinutes.length}
+          style={{
+            padding: '8px 14px',
+            borderRadius: 8,
+            cursor: isoMinutes.length ? 'pointer' : 'not-allowed',
+            border: '1px solid #d1d5db',
+            background: '#ffffff',
+            color: '#111827'
+          }}
+        >
+          Tắt vùng
+        </button>
       </div>
 
-      {isoMinutes > 0 && isoLoading && (
-        <p>
-          {'\u0110ang t\u00ednh v\u00f9ng ti\u1ebfp c\u1eadn...'}
-        </p>
+      {isoMinutes.length > 0 && isoLoading && (
+        <p>Đang tính ba vùng tiếp cận theo mạng đường...</p>
       )}
 
-      {isoMinutes > 0 && isoError && (
-        <p style={{color: '#dc2626'}}>
-          {isoError}
-        </p>
+      {isoMinutes.length > 0 && isoError && (
+        <p style={{ color: '#dc2626' }}>{isoError}</p>
       )}
 
-      {isoMinutes > 0 && isoFeature && (
-        <div style={{marginTop: 10}}>
-          <div>
-            {'Di\u1ec7n t\u00edch: '}
-            {isoFeature.properties.area_km2} km²
-          </div>
-          <div>
-            {'S\u1ed1 n\u00fat giao th\u00f4ng: '}
-            {isoFeature.properties.reachable_nodes}
-          </div>
-          <div style={{
-            fontSize: 12,
-            color: '#6b7280'
-          }}>
-            {'T\u1ed1c \u0111\u1ed9 \u0111i b\u1ed9: 4,5 km/h'}
-          </div>
+      {isoFeatures.length > 0 && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8, marginTop: 10 }}>
+          {isoFeatures.map(feature => (
+            <div key={feature.properties.minutes} style={{ borderLeft: `4px solid ${feature.properties.color}`, padding: '6px 9px', background: '#f8fafc' }}>
+              <strong>{feature.properties.minutes} phút</strong>
+              <div>Diện tích: {feature.properties.area_km2} km²</div>
+              <div>Nút đường: {feature.properties.reachable_nodes}</div>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -394,9 +427,11 @@ function TienIchGIS({ phong }) {
     const [routeMode, setRouteMode] = useState("walk");
     const [routeEnabled, setRouteEnabled] = useState(true);
     const [routeResult, setRouteResult] = useState(null);
+    const [routeSearch, setRouteSearch] = useState('');
 
     useEffect(() => {
         setRouteResult(null);
+        setRouteSearch('');
     }, [phong.id]);
 
     const routePoi = diemGan.find(
@@ -404,6 +439,13 @@ function TienIchGIS({ phong }) {
     ) || diemGan.find(
         p => String(p.id) === String(diemDuocChon)
     ) || null;
+    const routeSearchResults = useMemo(() => {
+        const query = chuanHoaTimKiemGIS(routeSearch);
+        if (!query) return [];
+        return diemGan.filter(poi => chuanHoaTimKiemGIS(
+            `${tenPOIGIS(poi)} ${NHAN_POI_GIS[poi.category] || poi.category || ''}`
+        ).includes(query)).slice(0, 8);
+    }, [diemGan, routeSearch]);
 
     const routingControls = (
         <div style={{
@@ -466,6 +508,7 @@ function TienIchGIS({ phong }) {
                         setRouteEnabled(false);
                         setRouteResult(null);
                         setDiemDuocChon(null);
+                        setRouteSearch('');
                     }}
                     style={{
                         padding: "9px 15px",
@@ -486,8 +529,76 @@ function TienIchGIS({ phong }) {
                 color: "#64748b",
                 marginTop: "12px"
             }}>
-                {"B\u1EA5m v\u00E0o m\u1ED9t ti\u1EC7n \u00EDch tr\u00EAn b\u1EA3n \u0111\u1ED3 \u0111\u1EC3 xem tuy\u1EBFn \u0111\u01B0\u1EDDng."}
+                Tìm theo tên hoặc loại tiện ích rồi chọn kết quả; bạn cũng có thể bấm trực tiếp lên tiện ích trên bản đồ.
             </p>
+
+            <label style={{ display: 'block', marginBottom: 8, fontSize: 13, fontWeight: 600, color: '#334155' }}>
+                Tìm tiện ích gần phòng
+                <input
+                    type="search"
+                    value={routeSearch}
+                    onChange={event => setRouteSearch(event.target.value)}
+                    placeholder="Ví dụ: bệnh viện, trường học, trạm xe buýt..."
+                    aria-label="Tìm tiện ích gần phòng"
+                    style={{
+                        display: 'block',
+                        width: '100%',
+                        boxSizing: 'border-box',
+                        marginTop: 6,
+                        padding: '10px 12px',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: 8,
+                        background: '#fff',
+                        fontSize: 14,
+                    }}
+                />
+            </label>
+
+            {routeSearch.trim() && (
+                <div style={{ marginBottom: 10 }}>
+                    {routeSearchResults.length ? (
+                        <div style={{ display: 'grid', gap: 6 }}>
+                            {routeSearchResults.map(poi => (
+                                <button
+                                    type="button"
+                                    key={poi.id}
+                                    onClick={() => {
+                                        setRouteEnabled(true);
+                                        setDiemDuocChon({ ...poi });
+                                        setRouteSearch('');
+                                    }}
+                                    style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        gap: 10,
+                                        width: '100%',
+                                        padding: '9px 11px',
+                                        border: '1px solid #dbeafe',
+                                        borderRadius: 8,
+                                        background: '#fff',
+                                        color: '#0f172a',
+                                        textAlign: 'left',
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    <span>
+                                        <strong style={{ display: 'block', fontSize: 13 }}>{tenPOIGIS(poi)}</strong>
+                                        <small style={{ color: '#64748b' }}>{NHAN_POI_GIS[poi.category] || poi.category}</small>
+                                    </span>
+                                    <span style={{ flexShrink: 0, color: '#2563eb', fontWeight: 700, fontSize: 12 }}>
+                                        {dinhDangKhoangCachGIS(poi.distance_m)} · Chỉ đường
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
+                    ) : (
+                        <p style={{ margin: '6px 0', color: '#64748b', fontSize: 13 }}>
+                            Không tìm thấy tiện ích phù hợp trong bán kính 1 km.
+                        </p>
+                    )}
+                </div>
+            )}
 
             <select
                 value={routePoi?.id || ""}
@@ -693,11 +804,19 @@ function TienIchGIS({ phong }) {
           setDiemGan(points)
           setLoi('')
         } else {
+      
           const [resTomTat, resDiemGan] = await Promise.all([
             fetch(`${API}/api/gis-v2/rooms/${phong.id}/summary`, {
               signal: controller.signal,
               cache: 'no-store',
             }),
+            //Phân tích tiện ích xung quanh – Proximity Analysis
+            //Show code 5: Nhận và hiển thị tiện ích
+            //- API: Địa chỉ Backend.
+// phong.id: Mã phòng đang xem.
+// nearby: Đường dẫn API truy vấn tiện ích.
+// radius_m=1000: Bán kính 1 km.
+// limit=3000: Giới hạn kết quả.
             fetch(`${API}/api/gis-v2/rooms/${phong.id}/nearby?radius_m=1000&limit=3000`, {
               signal: controller.signal,
               cache: 'no-store',
@@ -731,7 +850,7 @@ function TienIchGIS({ phong }) {
 
     taiGIS()
 
-    // L?m m?i m?i 30 gi?y khi chi ti?t ph?ng ?ang m?.
+   
     const intervalId = phong.historic_rental ? null : setInterval(taiGIS, 30000)
 
     return () => {
@@ -833,7 +952,7 @@ function TienIchGIS({ phong }) {
             </select>
           </label>
           {routingControls}
-          {!phong.historic_rental && isoControls}
+          {isoControls}
           {toaDoPhong && (
             <div className="gis-room-map">
               <div className="gis-room-map-legend" aria-label="Chú giải bản đồ tiện ích">
@@ -843,14 +962,26 @@ function TienIchGIS({ phong }) {
                     <i style={{ backgroundColor: color }} />{NHAN_POI_GIS[category]}
                   </span>
                 ))}
-                {routeEnabled && routeResult?.data && <span className="gis-room-map-legend-item"><i className="gis-room-map-legend-route" />Tuyến đường đã chọn</span>}
-                {!phong.historic_rental && isoData && isoMinutes > 0 && <span className="gis-room-map-legend-item"><i className="gis-room-map-legend-area" />Phạm vi đi lại {isoMinutes} phút</span>}
+                {routeEnabled && routeResult?.data?.route?.geometry && <span className="gis-room-map-legend-item"><i className="gis-room-map-legend-route" />Tuyến theo mạng đường</span>}
+                {isoMinutes.map(minutes => <span className="gis-room-map-legend-item" key={`iso-${minutes}`}>
+                  <i style={{ backgroundColor: ({ 5: '#16a34a', 10: '#2563eb', 15: '#ca8a04' }[minutes]) }} />Vùng đi bộ {minutes} phút
+                </span>)}
               </div>
+              
               <MapContainer key={`gis-${phong.id}`} center={toaDoPhong} zoom={15}
-                scrollWheelZoom={false} style={{ width: '100%', height: 320 }}>
+                scrollWheelZoom style={{ width: '100%', height: 320 }}>
                 <DieuHuongBanDoGIS diemDuocChon={diemDuocChon} />
+            
                 <TileLayer url={ESRI_TILES} attribution={ESRI_ATTRIBUTION} />
 
+    {/* ISOCHRONE – PHÂN TÍCH VÙNG ĐI BỘ */}
+    {/* Show code 1: Tích hợp vùng đi bộ */}
+    <IsochroneLayer
+      data={isoData}
+      minutes={isoMinutes}
+    />
+{/*Show code 1: Tích hợp chức năng chỉ đường*/}
+    {/* DIJKSTRA – TÌM ĐƯỜNG TỐI ƯU */}
     <ChiDuongGIS
         api={API}
         roomId={phong.id}
@@ -859,19 +990,26 @@ function TienIchGIS({ phong }) {
         onResult={setRouteResult}
         historicRental={Boolean(phong.historic_rental)}
     />
-
-
-
-    {!phong.historic_rental && <IsochroneLayer
-      data={isoData}
-      minutes={isoMinutes}
-    />}
+    {/* ChiDuongGIS: Thành phần chỉ đường.
+- roomId: Phòng trọ xuất phát.
+- poi: Tiện ích cần đến.
+- mode: Phương tiện di chuyển.
+- onResult: Nhận kết quả tuyến đường.*/}
 
                 <Marker position={toaDoPhong} icon={GHIM}>
                   <Popup><strong>🏠 {phong.title}</strong><div>Vị trí phòng trọ</div></Popup>
                 </Marker>
+
+                {/* Proximity Analysis để phân tích những tiện ích trong bán kính 1 km. */}
+                {/*Show code 6: Hiển thị tiện ích */}
+                {/*- toaDoPOI: Danh sách tiện ích đã nhận và lọc.
+                    - .map(): Duyệt từng tiện ích.
+                      - Marker: Tạo ghim.
+                        - position: Tọa độ tiện ích */}
                 {toaDoPOI.map((poi) => (
-                  <Marker key={poi.id} ref={(marker) => { if (marker && diemDuocChon?.id === poi.id) marker.openPopup() }} position={[Number(poi.latitude), Number(poi.longitude)]}
+                  <Marker key={poi.id} ref={(marker) => { if (marker && diemDuocChon?.id === poi.id)
+                     marker.openPopup() }} position={[Number(poi.latitude), Number(poi.longitude)]}
+ 
                     icon={L.divIcon({
                       className: 'gis-poi-pin',
                       html: `<span style="display:block;width:14px;height:14px;border:2px solid white;border-radius:50%;background:${MAU_POI_GIS[poi.category] || '#64748b'};box-shadow:0 1px 5px #0005"></span>`,
@@ -908,71 +1046,105 @@ function TienIchGIS({ phong }) {
 }
 
 function VungLocTrenBanDo({ dangChon, dangQuet, tam, onChonTam }) {
+  
   const vongLoc = useRef(null)
+  // RADIUS SEARCH – TÌM KIẾM THEO BÁN KÍNH
+  //Show code 2: Lấy tọa độ người dùng chọn
   const map = useMapEvents({
     click(event) {
       if (dangChon) {
+        // Chuẩn hóa điểm bấm theo vùng bản đồ đang hiển thị.
         const { lat, lng } = map.wrapLatLng(event.latlng)
+        // Gửi vĩ độ/kinh độ về trạng thái lọc của trang tìm phòng.
         onChonTam({ lat, lng })
       }
     },
   })
-
+// useMapEvents(): Bắt sự kiện trên bản đồ.
+// click(event): Xử lý sự kiện bấm chuột.
+// event.latlng: Lấy tọa độ vị trí vừa bấm.
+// onChonTam(): Truyền tọa độ về hàm lưu tâm.
   useEffect(() => {
+    // Đóng popup ghim khi người dùng đang chọn tâm lọc.
     if (dangChon) map.closePopup()
   }, [dangChon, map])
 
   useEffect(() => {
+    // Thêm thước đo mét/km; gỡ điều khiển khi component bị hủy.
     const thangDo = L.control.scale({ metric: true, imperial: false }).addTo(map)
     return () => thangDo.remove()
   }, [map])
 
   useEffect(() => {
+    // Khi có tâm lọc, căn bản đồ để vùng bán kính nằm trong khung nhìn.
     if (tam) map.fitBounds(L.latLng(tam).toBounds(BAN_KINH_LOC_M * 2), { padding: [24, 24], animate: false })
   }, [map, tam])
 
   useEffect(() => {
+    // Lấy vòng tròn Leaflet; bỏ qua nếu chưa quét hoặc vòng chưa tồn tại.
     const vong = vongLoc.current
     if (!dangQuet || !vong) return
 
+    // Tạo lớp phủ DOM trên pane Leaflet để CSS vẽ hiệu ứng quét.
     const luotQuet = L.DomUtil.create('div', 'rental-radius-sweep leaflet-zoom-hide', map.getPanes().overlayPane)
+    // Ẩn lớp trang trí khỏi trình đọc màn hình.
     luotQuet.setAttribute('aria-hidden', 'true')
+    // Truyền thời lượng quét sang CSS animation.
     luotQuet.style.setProperty('--sweep-duration', `${THOI_GIAN_QUET_MS}ms`)
 
+    // Cập nhật vị trí/kích thước lớp quét để khớp vòng tròn sau khi bản đồ đổi khung.
     const canhTheoVong = () => {
+      // Đọc góc tây bắc của vòng tròn.
       const bounds = vong.getBounds()
+      // Đổi góc tây bắc từ tọa độ địa lý sang pixel Leaflet.
       const corner = map.latLngToLayerPoint(bounds.getNorthWest())
+      // Tính kích thước lớp phủ từ hai góc pixel đối diện.
       const size = map.latLngToLayerPoint(bounds.getSouthEast()).subtract(corner)
+      // Đặt lớp phủ tại góc tây bắc của vòng tròn.
       L.DomUtil.setPosition(luotQuet, corner)
+      // Cho lớp phủ vừa chiều rộng và chiều cao vòng tròn.
       luotQuet.style.width = `${size.x}px`
       luotQuet.style.height = `${size.y}px`
     }
 
+    // Căn lớp quét ngay ở lần hiển thị đầu.
     canhTheoVong()
+    // Căn lại khi zoom, kéo, reset khung nhìn hoặc đổi kích thước.
     map.on('zoomend viewreset moveend resize', canhTheoVong)
     return () => {
+      // Gỡ listener cũ để tránh giữ tham chiếu sau khi đổi tâm.
       map.off('zoomend viewreset moveend resize', canhTheoVong)
+      // Xóa lớp phủ khi hiệu ứng quét kết thúc.
       luotQuet.remove()
     }
   }, [map, tam, dangQuet])
 
   return tam && (
     <>
+      {/* Radius search: vòng tròn xanh biểu diễn phạm vi lọc 5 km. */}
       <Circle ref={vongLoc} center={tam} radius={BAN_KINH_LOC_M} interactive={false}
         pathOptions={{ className: 'rental-radius-circle', color: '#2563eb', fillColor: '#3b82f6', fillOpacity: 0.15, weight: 2 }} />
+      {/* Chấm xanh đậm là tâm được dùng để lọc các phòng. */}
       <CircleMarker center={tam} radius={5} interactive={false}
         pathOptions={{ color: '#fff', fillColor: '#1d4ed8', fillOpacity: 1, weight: 2 }} />
     </>
   )
 }
-
+//ghim phong tro
+// POINT VISUALIZATION – GHIM PHÒNG TRỌ
+//Show code 2: Xử lý ghim phòng
 function GhimPhongTro({ phong }) {
+  // Chuyển vĩ độ từ dữ liệu sang kiểu số Leaflet cần.
   const viDo = Number(phong.latitude)
+  // Chuyển kinh độ từ dữ liệu sang kiểu số Leaflet cần.
   const kinhDo = Number(phong.longitude)
+  // Ghép tọa độ theo thứ tự [vĩ độ, kinh độ] và giữ mảng ổn định giữa các lần render.
   const toaDo = useMemo(() => [viDo, kinhDo], [viDo, kinhDo])
 
   return (
+    // Marker đặt ghim tại tọa độ phòng và nâng lên khi rê chuột.
     <Marker icon={GHIM} title={phong.title} riseOnHover position={toaDo}>
+      {/* Popup có tên, địa chỉ, giá và liên kết mở trang chi tiết. */}
       <Popup>
         <div style={{ minWidth: 180, maxWidth: 250, color: '#1f2937' }}>
           <strong>{phong.title}</strong>
@@ -1065,7 +1237,7 @@ function TrangTimPhong() {
     const henGio = window.setTimeout(() => setTamDaQuet(tamVungLoc), giamChuyenDong ? 0 : THOI_GIAN_QUET_MS)
     return () => window.clearTimeout(henGio)
   }, [tamVungLoc])
-
+//Lưu tọa độ tâm
   const chonTamVung = (point) => {
     setTamVungLoc(point)
     setTamDaQuet(null)
@@ -1444,10 +1616,18 @@ function TrangTimPhong() {
     .sort((a, b) => a.localeCompare(b, 'vi')), [phongTro])
   const dangQuetVung = Boolean(tamVungLoc && (!tamDaQuet ||
     tamDaQuet.lat !== tamVungLoc.lat || tamDaQuet.lng !== tamVungLoc.lng))
+  //RADIUS SEARCH – TÌM KIẾM THEO BÁN KÍNH
+  //Show code 3: Tính khoảng cách và lọc phòng
   const phongTrongVung = tamVungLoc && !dangQuetVung
     ? danhSachPhong.filter((phong) => coToaDoHopLe(phong) &&
-      L.latLng(tamVungLoc.lat, tamVungLoc.lng).distanceTo(L.latLng(Number(phong.latitude), Number(phong.longitude))) <= BAN_KINH_LOC_M)
+      L.latLng(tamVungLoc.lat, tamVungLoc.lng).distanceTo(L.latLng(Number(phong.latitude),
+       Number(phong.longitude))) <= BAN_KINH_LOC_M)
     : null
+    // filter(): Lọc danh sách phòng.
+    // L.latLng(): Tạo đối tượng tọa độ.
+    // distanceTo(): Tính khoảng cách giữa tâm và phòng bằng công thức Haversine.
+    // BAN_KINH_LOC_M: Bán kính 5.000 mét, khai báo tại dòng 38.
+    // <=: Giữ lại phòng có khoảng cách nhỏ hơn hoặc bằng bán kính.
   const ketQuaHienThi = tamVungLoc ? (phongTrongVung || []) : danhSachPhong
   const tongKetQua = ketQuaHienThi.length
   const tongSoTrang = Math.max(1, Math.ceil(tongKetQua / SO_PHONG_MOI_TRANG))
@@ -1468,7 +1648,7 @@ function TrangTimPhong() {
     setTrangHienTai(trangMoi)
     document.getElementById('danh-sach-phong')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
-
+//hiển thị kết quả quét
   const phongTrenBanDo = (tamVungLoc ? (phongTrongVung || []) : danhSachPhong).filter(coToaDoHopLe)
   const thongBaoVung = dangQuetVung
     ? 'Đang quét phòng trong bán kính 5 km…'
@@ -2263,8 +2443,13 @@ function TrangTimPhong() {
                 <Suspense fallback={<p role="status">Đang tải phần giải thích giá…</p>}>
                   <PriceExplanation room={room} api={API} />
                 </Suspense>
+                 {/*  Proximity Analysis để phân tích những tiện ích trong bán kính 1 km.*/}
+                 {/*  Show code 1: Tích hợp tiện ích vào trang chi tiết*/}
                 {room.status === 'da_duyet' && <TienIchGIS phong={room} />}
               </>} />
+            {/*  room.status: Trạng thái phòng trọ.
+- TienIchGIS: Thành phần hiển thị chức năng tiện ích.
+- phong={room}: Truyền thông tin phòng vào thành phần GIS.*/}
           </Suspense>
         ) : (
         <main className="rental-directory" id="danh-sach">
@@ -2391,16 +2576,44 @@ function TrangTimPhong() {
                       <span><i className="rental-map-legend-radius" />Vòng tròn: bán kính 5 km, khoảng cách đường chim bay</span>
                     </>}
                   </div>
-                  <MapContainer key={thanhPho} center={khuVucThanhPho.tam} zoom={thanhPho === 'all' ? 5 : 10} scrollWheelZoom={false}
-                    style={{ height: 420, width: '100%', zIndex: 0 }}>
+                  {/* maplayer: React Leaflet tạo khung bản đồ tương tác theo thành phố đang chọn. */}
+                  {/*Show code 3: Tích hợp bản đồ*/}
+                  <MapContainer key={thanhPho} center={khuVucThanhPho.tam} zoom={thanhPho === 'all' ? 5 : 10} 
+                  scrollWheelZoom style={{ height: 420, width: '100%', zIndex: 0 }}>
+                  {/* MapContainer	Khởi tạo đối tượng bản đồ
+                      key={thanhPho}	Khởi tạo lại bản đồ khi đổi thành phố
+                      center	Tọa độ trung tâm bản đồ
+                      zoom	Mức thu phóng ban đầu
+                      scrollWheelZoom	Tắt zoom bằng con lăn
+                      style	Thiết lập kích thước
+                      TileLayer	Tích hợp bản đồ nền
+                      attribution	Ghi nguồn bản đồ
+                      url	Đường dẫn tải bản đồ Esri
+                      maxZoom	Giới hạn mức thu phóng*/} 
                     <TileLayer attribution={ESRI_ATTRIBUTION} url={ESRI_TILES} maxZoom={19} />
+                    {/* RADIUS SEARCH – TÌM KIẾM THEO BÁN KÍNH */}
+                     {/* Show code 1: Tích hợp vùng tìm kiếm */}
                     <VungLocTrenBanDo dangChon={dangChonTam} dangQuet={dangQuetVung} tam={tamVungLoc} onChonTam={chonTamVung} />
+                    {/*dangChon: Trạng thái chọn tâm.
+- dangQuet: Trạng thái quét.
+- tam: Tọa độ trung tâm.
+- onChonTam: Hàm xử lý khi chọn tâm.*/} 
                     <Suspense fallback={null}>
+                      {/* Marker Clustering – Gom cụm phòng trọ*/}
+                      {/*Show code 2: Tích hợp các ghim*/}
                       <CumGhimPhong>
                         {phongTrenBanDo.map((phong) => (
                           <GhimPhongTro key={phong.id} phong={phong} />
                         ))}
                       </CumGhimPhong>
+                      {/*// <CumGhimPhong>: gom các ghim phòng gần nhau thành cụm.
+// phongTrenBanDo.map(...): duyệt qua danh sách phòng cần hiện trên bản đồ.
+// (phong): đại diện cho phòng đang được xử lý ở lượt hiện tại.
+// <GhimPhongTro />: tạo ghim bản đồ cho phòng đó.
+// key={phong.id}: dùng mã phòng để React nhận diện từng ghim.
+// phong={phong}: truyền thông tin phòng vào GhimPhongTro.
+// ))}: kết thúc phần tạo ghim và vòng lặp map.
+// </CumGhimPhong>: kết thúc vùng gom ghim.*/} 
                     </Suspense>
                   </MapContainer>
                   {!tamVungLoc && !dangTaiPhong && !loiTaiPhong && phongTrenBanDo.length === 0 && (
@@ -3185,7 +3398,7 @@ function TrangTimPhong() {
               <LienHeTinDang form={formDangTin} setForm={setFormDangTin} taiKhoan={nguoiDung} />
               <label>📍 Chọn vị trí phòng trọ trên bản đồ</label>
               <BanDoChonViTri
-                  address={formDangTin.address}
+                  address={formDangTin.address}//GEOCODING – CHUYỂN ĐỊA CHỈ THÀNH TỌA ĐỘ
                   value={
                     formDangTin.latitude != null &&
                     formDangTin.longitude != null &&
@@ -3197,6 +3410,8 @@ function TrangTimPhong() {
                         }
                       : null
                   }
+                  //GEOCODING – CHUYỂN ĐỊA CHỈ THÀNH TỌA ĐỘ
+                  //Show code 1: Tích hợp chức năng chọn vị trí
                   onChange={({ latitude, longitude }) =>
                     setFormDangTin((prev) => ({
                       ...prev,
@@ -3204,6 +3419,12 @@ function TrangTimPhong() {
                       longitude,
                     }))
                   }
+                  // onChange: chạy khi tọa độ được chọn hoặc thay đổi.
+                  // ({ latitude, longitude }): lấy vĩ độ và kinh độ từ dữ liệu gửi lên.
+                  // setFormDangTin((prev) => ...): cập nhật form dựa trên trạng thái trước đó.
+                  // ...prev: giữ nguyên các thông tin khác trong form.
+                  // latitude, longitude: cập nhật tọa độ mới vào form.
+                  // });: kết thúc object trạng thái và lệnh cập nhật.
                 />
               <label>Mô tả phòng trọ</label>
               <textarea
