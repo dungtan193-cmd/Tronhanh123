@@ -20,6 +20,7 @@ const markerIcon = L.icon({
   iconAnchor: [12, 41]
 });
 
+
 function MapController({ position }) {
   const map = useMap();
 
@@ -35,6 +36,7 @@ function MapController({ position }) {
 
   return null;
 }
+
 
 function Pin({ position, onChange }) {
   useMapEvents({
@@ -67,6 +69,7 @@ function Pin({ position, onChange }) {
   );
 }
 
+// Geocoding: phần chọn ghim lưu tọa độ cho tin; tìm địa chỉ ở hàm searchAddress bên dưới.
 export default function BanDoChonViTri({
   address = "",
   value = null,
@@ -101,6 +104,7 @@ export default function BanDoChonViTri({
     onChange?.(selected);
   }
 
+  
   async function searchAddress() {
     const q = address.trim();
 
@@ -116,6 +120,7 @@ export default function BanDoChonViTri({
     setMessage("");
 
     try {
+      // Tạo tham số tìm kiếm giới hạn kết quả ở Việt Nam và tối đa năm địa chỉ.
       const params = new URLSearchParams({
         q,
         format: "jsonv2",
@@ -123,14 +128,19 @@ export default function BanDoChonViTri({
         countrycodes: "vn"
       });
 
+      //GEOCODING – CHUYỂN ĐỊA CHỈ THÀNH TỌA ĐỘ
+      //Show code 2: Xử lý tìm tọa độ
       const response = await fetch(
         `https://nominatim.openstreetmap.org/search?${params}`
       );
-
+// fetch(): Gửi yêu cầu đến dịch vụ Nominatim.
+// params: Chứa địa chỉ cần tìm.
+// await: Chờ phản hồi.
       if (!response.ok) {
         throw new Error("Không thể tìm địa chỉ.");
       }
 
+      // Đọc danh sách địa chỉ cùng vĩ độ và kinh độ do Nominatim trả về.
       const data = await response.json();
 
       if (current !== requestId.current) return;
@@ -140,12 +150,17 @@ export default function BanDoChonViTri({
         return;
       }
 
+      // GEOCODING – CHUYỂN ĐỊA CHỈ THÀNH TỌA ĐỘ
+      //Show code 2: Xử lý tìm tọa độ
       const locations = data.map(item => ({
         name: item.display_name,
         latitude: Number(item.lat),
         longitude: Number(item.lon)
       }));
-
+// data.map(): Duyệt kết quả tìm kiếm.
+// display_name: Tên địa chỉ.
+// lat: Vĩ độ.
+// lon: Kinh độ.
       setResults(locations);
 
       // Chỉ di chuyển bản đồ, chưa lưu ghim chính thức
@@ -211,6 +226,7 @@ export default function BanDoChonViTri({
         <p style={{ margin: '0 0 8px', color: '#475569', fontSize: 13 }}>
           Bấm bản đồ để đặt ghim vị trí phòng; kéo ghim để điều chỉnh vị trí.
         </p>
+        
         <MapContainer
           center={
             position
@@ -224,6 +240,7 @@ export default function BanDoChonViTri({
             borderRadius: 12
           }}
         >
+          
           <TileLayer
             attribution="&copy; OpenStreetMap contributors"
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"

@@ -314,6 +314,7 @@ function Market({ rows, kinds, results }) {
   </div>
 }
 
+
 function gridCells(rows, minimumListings = 10) {
   const grid = 0.015
   const cells = new Map()
@@ -364,6 +365,7 @@ function numericBins(values, count = 8) {
   return bins
 }
 
+
 function scaleFor(values, feature) {
   const bins = numericBins(values, 5)
   return {
@@ -381,6 +383,7 @@ function scaleFor(values, feature) {
     })),
   }
 }
+
 
 function aggregateMapPoints(rows) {
   const groups = new Map()
@@ -459,10 +462,11 @@ function FilteredMapViewport({ city, active, points, cells, fallbackPoints, isPr
   return null
 }
 
+
 function AttributeMap({ city, feature, points, cells, fallbackPoints, scale, filtersActive }) {
   const isPricePerArea = feature === 'unit_price'
   return <MapContainer key={city.id} center={city.center} zoom={10} zoomSnap={0.5} zoomDelta={0.5}
-    zoomAnimation markerZoomAnimation className="rs-map" scrollWheelZoom={false}>
+    zoomAnimation markerZoomAnimation className="rs-map" scrollWheelZoom>
     <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a>" />
     <FilteredMapViewport city={city} active={filtersActive} points={points} cells={cells}
       fallbackPoints={fallbackPoints} isPricePerArea={isPricePerArea} />
@@ -518,7 +522,7 @@ function AttributeDistribution({ feature, rows, cells, filtersActive }) {
 function ClusterMap({ city, rows, clusters }) {
   const points = useMemo(() => spatialPoints(rows, clusters?.members), [rows, clusters])
   return <>
-    <MapContainer key={city.id} center={city.center} zoom={10} className="rs-map" scrollWheelZoom={false}>
+    <MapContainer key={city.id} center={city.center} zoom={10} className="rs-map" scrollWheelZoom>
       <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" attribution="&copy; <a href='https://www.openstreetmap.org/copyright'>OpenStreetMap</a>" />
       <CircleMarker center={city.center} radius={7} pathOptions={{ color: '#fff', fillColor: MAP_CENTER, fillOpacity: 1, weight: 2 }}>
         <Popup>{city.landmark} · mốc trung tâm</Popup>
@@ -539,6 +543,8 @@ function ClusterMap({ city, rows, clusters }) {
   </>
 }
 
+// Spatial filter: giữ tin có tọa độ hợp lệ rồi lọc theo quận, loại hình và khoảng giá trị;
+// cùng tập kết quả cập nhật bản đồ và biểu đồ phân bố bên cạnh.
 function AttributeExplorer({ city, rows }) {
   const [feature, setFeature] = useState('area_m2')
   const [districtFilter, setDistrictFilter] = useState('')
@@ -650,6 +656,8 @@ function AttributeExplorer({ city, rows }) {
   </Panel>
 }
 
+// Pearson/Spearman: mỗi chấm là vị trí tin; đường xanh là hồi quy tuyến tính mô tả xu hướng,
+// không chứng minh khoảng cách là nguyên nhân làm giá thay đổi.
 function Relation({ rows, feature }) {
   const samples = rows.filter(r => Number.isFinite(r[feature]))
   if (samples.length < 3) return <p className="rs-note">Chưa có đủ điểm đã định vị.</p>
@@ -667,6 +675,7 @@ function Relation({ rows, feature }) {
   </ScatterChart></ResponsiveContainer>
 }
 
+// KMeans: phần tổng hợp bản đồ có lớp màu cụm; trang này cũng trình bày các phân tích GIS khác.
 function GIS({ city, rows, results, campuses }) {
   const cluster = results?.clusters
   return <div className="rs-grid">
@@ -680,6 +689,8 @@ function GIS({ city, rows, results, campuses }) {
       ])} />
       <details><summary>Danh sách {fmt(campuses.length)} cơ sở đại học từ OSM</summary><ul>{campuses.map(name => <li key={name}>{name}</li>)}</ul></details>
     </Panel>
+    {/* //K-MEANS – PHÂN CỤM KHÔNG GIAN... */}
+      {/* Show code 1: Tích hợp bản đồ phân cụm */}
     {cluster && <Panel title="Phân cụm K-means" note={'Chuẩn hóa tọa độ và log đơn giá. Thành phố này chọn k = ' + cluster.k + ' theo silhouette ' + fmt(cluster.silhouette) + '.'} wide>
       <ClusterMap city={city} rows={rows} clusters={cluster} />
       <p className="rs-note">{cluster.trials.map(t => 'k=' + t.k + ' (' + fmt(t.silhouette) + ')').join(' · ')}</p>
