@@ -175,31 +175,51 @@ def ols(train, test):
 
 
 def correlations(data):
-    # Collapse coincident geocodes to medians so a district or street proxy is counted once.
+    # Pearson/Spearman: gộp tin trùng tọa độ bằng trung vị để một vị trí đại diện không bị đếm lặp.
+    # Pearson đo liên hệ tuyến tính; Spearman đo liên hệ theo thứ hạng giữa đơn giá và khoảng cách.
+    # Bỏ tin thiếu tọa độ, rồi gộp tin cùng vị trí bằng trung vị của giá và khoảng cách.
     x = data.dropna(subset=["latitude", "longitude"]).groupby(["latitude", "longitude"], as_index=False)[
         ["unit_price", "center_km", "university_km"]].median()
+    # Dùng seed cố định để lần bootstrap sau có thể lặp lại cùng kết quả.
     rng = np.random.default_rng(SEED)
+    # Danh sách kết quả tương quan sẽ trả về giao diện.
     output = []
+    # Đo riêng khoảng cách tới đại học và khoảng cách tới trung tâm.
     for feature in ("university_km", "center_km"):
+        # Chỉ giữ cặp đơn giá/khoảng cách đầy đủ và chuyển thành mảng số.
         pair = x[["unit_price", feature]].dropna().to_numpy()
+        # Bỏ phép kiểm định nếu ít hơn 4 vị trí hoặc khoảng cách không thay đổi.
         if len(pair) < 4 or np.unique(pair[:, 1]).size < 2:
             continue
+        # Tách hai cột thành biến giá y và biến khoảng cách.
         y, distance = pair.T
+        # Pearson: tính hệ số tương quan tuyến tính giữa đơn giá và khoảng cách.
         pearson = stats.pearsonr(y, distance)
+        # Lấy khoảng tin cậy 95% cho hệ số Pearson.
         lo, hi = pearson.confidence_interval(0.95)
+        # Ghi hệ số, p-value và khoảng tin cậy Pearson vào kết quả.
         output.append({"feature": feature, "method": "Pearson", "n": len(y), "coefficient": float(pearson.statistic),
                        "p": float(pearson.pvalue), "low": float(lo), "high": float(hi)})
+        # Spearman: đo xu hướng đồng biến/nghịch biến theo thứ hạng, không đòi hỏi tuyến tính.
         rho = stats.spearmanr(y, distance)
+        # Tạo mẫu bootstrap để ước lượng khoảng tin cậy 95% cho hệ số Spearman.
         samples = []
+        # Lấy mẫu lại các vị trí 300 lần có hoàn lại để ước lượng độ bất định.
         for _ in range(300):
+            # Sinh chỉ số bootstrap rồi tính Spearman trên mẫu tương ứng.
             i = rng.integers(0, len(y), size=len(y))
             value = stats.spearmanr(y[i], distance[i]).statistic
+            # Chỉ lưu hệ số hữu hạn; dữ liệu suy biến có thể sinh NaN.
             if np.isfinite(value):
                 samples.append(value)
+        # Phân vị 2,5% và 97,5% tạo khoảng bootstrap 95%.
         lo, hi = map(float, np.quantile(samples, [0.025, 0.975]))
+        # Ghi hệ số Spearman và khoảng tin cậy vào cùng cấu trúc kết quả.
         output.append({"feature": feature, "method": "Spearman", "n": len(y), "coefficient": float(rho.statistic),
                        "p": float(rho.pvalue), "low": lo, "high": hi})
+    # Điều chỉnh p-value theo Holm để hạn chế kết luận dương tính giả khi thử nhiều cặp.
     if output:
+        # Ghép từng p-value gốc với p-value đã điều chỉnh tương ứng.
         for row, p in zip(output, multipletests([r["p"] for r in output], method="holm")[1]):
             row["p_holm"] = float(p)
     return output
@@ -269,21 +289,37 @@ def apriori(data):
             "rules": sorted(rules, key=lambda r: (r["lift"], r["support"]), reverse=True)[:12]}
 
 
+# KMeans: gom tin theo vĩ độ, kinh độ và log đơn giá sau khi chuẩn hóa các thang đo.
+# Thử k từ 2 đến 6; chọn số cụm có Silhouette cao nhất để tô màu trên bản đồ.
 def clusters(data):
+    # Chỉ dùng tin có tọa độ; mỗi dòng tương ứng một tin được phân cụm.
     points = data.dropna(subset=["latitude", "longitude"]).copy()
+    # Không phân cụm khi số điểm quá ít để chỉ số Silhouette có ý nghĩa.
     if len(points) < 30:
         return None
+    # K-MEANS – PHÂN CỤM KHÔNG GIAN
+    #Show code 2: Chuẩn bị đầu vào
     X = points[["latitude", "longitude"]].assign(log_unit=np.log(points.unit_price))
+    # Chuẩn hóa tọa độ và giá về cùng thang đo để một biến không lấn át biến kia.
     scaled = StandardScaler().fit_transform(X)
     trials, best = [], None
+    # K-MEANS – PHÂN CỤM KHÔNG GIAN
+    #Show code 3: Thực hiện thuật toán
     for k in range(2, 7):
+        # Khởi tạo KMeans với k cụm; n_init thử nhiều tâm khởi tạo, seed giữ kết quả ổn định.
         model = KMeans(n_clusters=k, n_init=5, random_state=SEED)
+        # Huấn luyện và gán mỗi tin vào một cụm.
         labels = model.fit_predict(scaled)
+        # Silhouette cao hơn biểu thị các cụm tách biệt và gọn hơn trong dữ liệu này.
         value = float(silhouette_score(scaled, labels, sample_size=min(len(labels), 900), random_state=SEED))
+        # Lưu Silhouette và inertia để xem chất lượng từng giá trị k đã thử.
         trials.append({"k": k, "silhouette": value, "inertia": float(model.inertia_)})
+        # Giữ cấu hình có Silhouette cao nhất làm kết quả cuối cùng.
         if best is None or value > best[0]:
             best = (value, k, labels)
+    # Gắn nhãn của cấu hình tốt nhất vào từng tin để bản đồ tô màu theo cụm.
     points["cluster"] = best[2] + 1
+    # Tóm tắt quy mô, trung vị đơn giá/khoảng cách và các quận tiêu biểu của mỗi cụm.
     groups = []
     for number, group in points.groupby("cluster"):
         groups.append({"cluster": int(number), "n": len(group), "unit_median": float(group.unit_price.median()),

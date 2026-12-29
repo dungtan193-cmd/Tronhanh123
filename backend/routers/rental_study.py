@@ -132,26 +132,35 @@ def reference_listing(listing_id: str):
 
 @router.get("/listings/{listing_id}/nearby")
 def reference_nearby(listing_id: str, radius_m: int = Query(1000, ge=100, le=5000)):
+    # Lấy tin tham khảo; radius_m bị giới hạn 100–5.000 m ngay tại tham số API.
     frame, _ = dataset()
     row = listing_row(frame, listing_id)
+    # Không có tọa độ thì không chạy GIS query; trả danh sách rỗng dễ hiểu cho giao diện.
     if pd.isna(row.latitude) or pd.isna(row.longitude):
         return {"radius_m": radius_m, "total": 0, "data": []}
 
+    # Chuẩn hóa điểm phòng thành số thực cho ST_MakePoint.
     latitude, longitude = float(row.latitude), float(row.longitude)
     conn = ket_noi_db()
     if conn is None:
         raise HTTPException(503, "Chưa kết nối được dữ liệu tiện ích bản đồ.")
     with closing(conn), conn, conn.cursor() as cursor:
+        # Tạo một điểm geography từ vị trí tin, sau đó đo và lọc mọi tiện ích xung quanh.
         cursor.execute("""
+            -- rental_location là điểm xuất phát ở SRID 4326, ép geography để đo bằng mét.
             WITH rental_location AS (
                 SELECT ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography AS point
             )
+            -- Trả thông tin POI và khoảng cách đường chim bay chính xác tới tin.
             SELECT p.id, p.name, p.category, p.subcategory,
                    ST_Y(p.geom) AS latitude, ST_X(p.geom) AS longitude,
                    ROUND(ST_Distance(p.geom::geography, r.point)::numeric, 1) AS distance_m
+            -- Ghép từng POI với điểm phòng để dùng trong lọc bán kính.
             FROM osm_pois AS p CROSS JOIN rental_location AS r
+            -- ST_DWithin lọc theo bán kính mét; chỉ nhận nhóm tiện ích được ứng dụng hỗ trợ.
             WHERE ST_DWithin(p.geom::geography, r.point, %s)
               AND p.category IN ('university', 'hospital', 'bus_stop', 'park', 'school', 'metro_station', 'flood_point')
+            -- Sắp gần trước; ID phá hòa để thứ tự ổn định giữa các lần gọi.
             ORDER BY distance_m, p.id
             LIMIT 500
         """, (longitude, latitude, radius_m))
